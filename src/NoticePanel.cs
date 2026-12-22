@@ -7,13 +7,11 @@ namespace CivicPressure
     // .NET 3.5 in this project resolves "Action" to a generic type, so the notice buttons use their own delegate.
     internal delegate void NoticeAction();
 
-    // Update notice window in the administration window's style. Replaces the game's ExceptionPanel, whose warning
-    // icon made the notice look like an error.
+    // Update notice and difficulty warning on the same paper as the folding inbox. Replaces the game's ExceptionPanel,
+    // whose warning icon made the notice look like an error.
     internal sealed class NoticePanel : UIPanel
     {
-        private static readonly Color32 Ink = new Color32(230, 238, 245, 255);
-        private static readonly Color32 Accent = new Color32(120, 214, 224, 255);
-        private const float Width = 600;
+        private const float Width = 440;
 
         internal static void Open(string title, string message)
         {
@@ -38,45 +36,25 @@ namespace CivicPressure
         private void Build(UIView view, string title, string message, string acceptText, string cancelText)
         {
             name = "CivicPressureNotice";
-            backgroundSprite = "MenuPanel2";
-            color = new Color32(184, 202, 217, 255);
-            width = Width;
-
-            Surface(8, 6, Width - 16, 36, new Color32(140, 170, 192, 255));
-            UILabel heading = Text(title, 20, 15, Width - 80, L.Current == 0 ? .9f : .8f);
-            heading.textColor = Accent;
-            UIDragHandle drag = AddUIComponent<UIDragHandle>();
-            drag.relativePosition = Vector3.zero; drag.size = new Vector2(Width - 48, 42); drag.target = this;
-
-            UIButton close = AddUIComponent<UIButton>();
-            close.normalBgSprite = "buttonclose"; close.hoveredBgSprite = "buttonclosehover"; close.pressedBgSprite = "buttonclosepressed";
-            close.size = new Vector2(32, 32); close.relativePosition = new Vector3(Width - 42, 8);
-            close.eventClick += delegate { Decide(false); };
-
-            UILabel body = Text(message, 28, 60, Width - 56, .85f);
-            body.textColor = Ink;
-            float bodyHeight = Math.Max(40, body.height);
-            Surface(12, 48, Width - 24, bodyHeight + 24, new Color32(150, 170, 188, 255)).SendToBack();
-
+            Paper.Scale = Paper.FitScale; Paper.LanguageChanged();
             bool two = cancelText != null;
-            UIButton ok = AddUIComponent<UIButton>();
-            ok.text = acceptText ?? L.T("확인");
-            ok.normalBgSprite = "ButtonMenu"; ok.hoveredBgSprite = "ButtonMenuHovered"; ok.pressedBgSprite = "ButtonMenuPressed";
-            ok.textScale = .9f; ok.size = new Vector2(two ? 200 : 140, 36);
-            ok.relativePosition = new Vector3(two ? Width / 2 + 10 : (Width - 140) / 2, 48 + bodyHeight + 36);
-            ok.eventClick += delegate { Decide(true); };
+            const float inside = Width - 18 - 40;
+            // Long warnings (difficulty 5) use a smaller size before the window would leave the screen.
+            float px = 14, bodyHeight, titleHeight = Paper.Measure(title, inside, 21, Paper.Bold).y;
+            while ((bodyHeight = Paper.Measure(message, inside, px, 0).y) > Paper.ViewSize.y / Paper.Scale - 190 - titleHeight && px > 9) px -= .5f;
+            float tagEnd, top = 13 + titleHeight + 7;
+            UIPanel sheet = Paper.Board(this, Width, 36 + top + bodyHeight + 76, two ? Paper.Red : Paper.Slate, Edition.ModName, out tagEnd);
+            Paper.Text(sheet, title, 20, 13, inside, 21, two ? Paper.Red : Paper.Ink, Paper.Bold);
+            Paper.Fill(sheet, 20, top - 3, inside, 2, Paper.Ink);
+            Paper.Text(sheet, message, 20, top + 8, inside, px, Paper.Ink, 0);
+            float row = top + bodyHeight + 20;
             if (two)
             {
-                UIButton no = AddUIComponent<UIButton>();
-                no.text = cancelText;
-                no.normalBgSprite = "ButtonMenu"; no.hoveredBgSprite = "ButtonMenuHovered"; no.pressedBgSprite = "ButtonMenuPressed";
-                no.textScale = .9f; no.size = new Vector2(200, 36);
-                no.relativePosition = new Vector3(Width / 2 - 210, 48 + bodyHeight + 36);
-                no.eventClick += delegate { Decide(false); };
+                Paper.Button(sheet, cancelText, 20, row, inside / 2 - 3, 35, "b", delegate { Decide(false); });
+                Paper.Button(sheet, acceptText, 23 + inside / 2, row, inside / 2 - 3, 35, "go", delegate { Decide(true); });
             }
-
-            height = 48 + bodyHeight + 36 + 36 + 18;
-            relativePosition = new Vector3(Mathf.Round((view.fixedWidth - width) / 2), Mathf.Round((view.fixedHeight - height) / 2));
+            else Paper.Button(sheet, L.T("확인"), 20, row, inside, 35, "go", delegate { Decide(true); });
+            Center();
             eventKeyDown += delegate(UIComponent component, UIKeyEventParameter key)
             {
                 if (key.used || (key.keycode != KeyCode.Escape && key.keycode != KeyCode.Return)) return;
@@ -87,24 +65,14 @@ namespace CivicPressure
             Focus();
         }
 
-        private UIPanel Surface(float x, float y, float w, float h, Color32 tint)
+        // Stays in the middle when the resolution changes while it is open.
+        private Vector2 centredFor;
+        private void Center()
         {
-            UIPanel panel = AddUIComponent<UIPanel>();
-            panel.relativePosition = new Vector3(x, y); panel.size = new Vector2(w, h);
-            panel.backgroundSprite = "MenuPanel2"; panel.color = tint;
-            panel.isInteractive = false;
-            return panel;
+            centredFor = Paper.ViewSize;
+            relativePosition = new Vector3(Mathf.Round((centredFor.x - width) / 2), Mathf.Round((centredFor.y - height) / 2));
         }
-
-        private UILabel Text(string text, float x, float y, float w, float scale)
-        {
-            UILabel label = AddUIComponent<UILabel>();
-            label.autoSize = false; label.autoHeight = true; label.wordWrap = true;
-            label.width = w; label.textScale = scale;
-            label.relativePosition = new Vector3(x, y);
-            label.text = text;
-            return label;
-        }
+        public override void Update() { base.Update(); if (centredFor != Paper.ViewSize) Center(); }
 
         // Closing the window any other way counts as cancelling.
         private void Decide(bool accepted)

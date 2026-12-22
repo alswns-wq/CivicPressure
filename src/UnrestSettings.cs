@@ -6,10 +6,10 @@ namespace CivicPressure
 {
     internal static class UnrestSettings
     {
-        private static SavedInt protest, riot, difficulty;
-        private static SavedBool oddRequests, officeDisturbances, opposition, suggestions, visitorMarkers, mapMarkers, custom;
+        private static SavedInt protest, riot, difficulty, uiScale;
+        private static SavedBool oddRequests, officeDisturbances, opposition, suggestions, visitorMarkers, mapMarkers, custom, railLeft, animations;
         private static SavedFloat[] tuned;
-        private static SavedFloat buttonX, buttonY;
+        private static SavedFloat railY;
         internal static int ButtonPositionRevision;
         // Advanced difficulty values, in DifficultyValue order.
         private static readonly string[] Keys = { "DifficultyPenalty", "DifficultyFrequency", "DifficultyPersistence", "DifficultyDeadline", "DifficultyOffice" };
@@ -38,8 +38,10 @@ namespace CivicPressure
             visitorMarkers = new SavedBool("VisitorMarkers", "CivicPressure", false, true);
             mapMarkers = new SavedBool("ComplaintMapMarkers", "CivicPressure", false, true);
             custom = new SavedBool("DifficultyCustom", "CivicPressure", false, true);
-            buttonX = new SavedFloat("MainButtonX", "CivicPressure", -1, true);
-            buttonY = new SavedFloat("MainButtonY", "CivicPressure", -1, true);
+            railLeft = new SavedBool("RailLeft", "CivicPressure", false, true);
+            railY = new SavedFloat("RailY", "CivicPressure", -1, true);
+            uiScale = new SavedInt("UiScale", "CivicPressure", 100, true);
+            animations = new SavedBool("UiAnimations", "CivicPressure", true, true);
             tuned = new SavedFloat[Keys.Length];
             for (int i = 0; i < Keys.Length; i++) tuned[i] = new SavedFloat(Keys[i], "CivicPressure", (float)Difficulty.Default(i, difficulty.value), true);
             Apply();
@@ -58,11 +60,13 @@ namespace CivicPressure
             Features.VisitorMarkers = visitorMarkers.value;
         }
         internal static bool MapMarkers { get { Initialize(); return mapMarkers.value; } }
-        internal static float ButtonX { get { Initialize(); return buttonX.value; } }
-        internal static float ButtonY { get { Initialize(); return buttonY.value; } }
-        internal static void SaveButtonPosition(float x, float y)
+        internal static bool RailLeft { get { Initialize(); return railLeft.value; } }
+        internal static float RailY { get { Initialize(); return railY.value; } }
+        internal static int UiScale { get { Initialize(); return Paper.ValidScale(uiScale.value); } }
+        internal static bool Animations { get { Initialize(); return animations.value; } }
+        internal static void SaveRail(bool left, float y)
         {
-            Initialize(); buttonX.value = x; buttonY.value = y;
+            Initialize(); railLeft.value = left; railY.value = y;
             ButtonPositionRevision++; GameSettings.SaveAll();
         }
         internal static void SetMapMarkers(bool on) { Initialize(); mapMarkers.value = on; GameSettings.SaveAll(); }
@@ -118,7 +122,15 @@ namespace CivicPressure
             events.AddCheckbox(L.T("주민 건의 (서비스 확충 요청)"), suggestions.value, delegate(bool on) { suggestions.value = on; GameSettings.SaveAll(); Apply(); });
             // Subscriber feedback (2026-09-18): tell the mod's office visitors apart from ordinary citizens.
             UIHelperBase display = helper.AddGroup(L.T("화면 표시"));
-            display.AddButton(L.T("버튼 위치 초기화"), delegate { SaveButtonPosition(-1, -1); });
+            display.AddButton(L.T("버튼 위치 초기화"), delegate { SaveRail(false, -1); });
+            UILabel sizeText = null;
+            UISlider sizeSlider = display.AddSlider(L.T("UI 크기"), Paper.MinScale, Paper.MaxScale, 5, UiScale, delegate(float value) {
+                uiScale.value = Paper.ValidScale((int)System.Math.Round(value)); GameSettings.SaveAll();
+                if (sizeText != null) sizeText.text = UiScale + "%";
+            }) as UISlider;
+            sizeText = Caption(display, UiScale + "%");
+            display.AddButton(L.T("기본 크기로"), delegate { if (sizeSlider != null) sizeSlider.value = 100; });
+            display.AddCheckbox(L.T("창 애니메이션"), animations.value, delegate(bool on) { animations.value = on; GameSettings.SaveAll(); });
             display.AddCheckbox(L.T("방문자 표시 유지"), visitorMarkers.value, delegate(bool on) { SetVisitorMarkers(on); });
             display.AddCheckbox(L.T("민원 지도 표시 유지"), mapMarkers.value, delegate(bool on) { SetMapMarkers(on); });
         }

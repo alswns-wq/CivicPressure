@@ -28,6 +28,10 @@ namespace CivicPressure
         internal ServiceComplaintSite ServiceSite;
         internal uint Visitor;
         internal ComplaintKind Kind;
+        // Shown by the paper only: picture, stamp, damage meter (fractions) and the terms of a facility answer.
+        internal string Art = "", Voice = "", Price = "", Terms = "", Outcome = "";
+        internal bool Promised;
+        internal double Rate = -1, OpenRate, CloseRate;
         internal Vector3 Position;
     }
     internal sealed class ComplaintMarker
@@ -522,7 +526,7 @@ namespace CivicPressure
                 if (!c.Open || area == null) continue;
                 if (c.Reason == ComplaintRules.OddReason)
                 {
-                    list.Add(new ComplaintView { Key = pair.Key, Stamp = c.Since, Region = c.Region, Odd = true,
+                    list.Add(new ComplaintView { Key = pair.Key, Stamp = c.Since, Region = c.Region, Odd = true, Art = "26", Promised = c.Promised,
                         Title = area.Name + L.T(" · 기타 요구"), Detail = c.Promised ? L.T("검토 접수 · 답변 준비 중") : L.T("황당 민원 · 답변 대기"),
                         Stage = area.OfficeTransferred ? area.TransferStage : (area.OfficeId != 0 ? area.Name + L.T(" 구청") : L.T("시청")) + L.T(" 담당"),
                         Road = OddText(c), Hours = Math.Max(0, (c.Deadline - now.Ticks) / (double)GameClock.HourTicks),
@@ -530,7 +534,7 @@ namespace CivicPressure
                     continue;
                 }
                 ComplaintView v = new ComplaintView { Key = pair.Key, Region = c.Region,
-                    Stamp = c.Since, CanReject = !c.RecheckingService && !c.Promised,
+                    Stamp = c.Since, CanReject = !c.RecheckingService && !c.Promised, Art = c.Reason.ToString(), Promised = c.Promised, Voice = CitizenVoice(c),
                     Title = area.Name + " · " + Happiness.Reasons[c.Reason] + ComplaintRecurrence.Badge(c),
                     Detail = L.T("구 전체 기준 · 피해 ") + Affected(area,c.Region,c.Reason).ToString("N0") + L.T("명 · 심각 ") + Severe(area,c.Region,c.Reason).ToString("N0") + L.T("명"),
                     Stage = area.OfficeTransferred ? area.TransferStage : area.OfficeId != 0 ? area.Name + L.T(" 구청 담당") : L.T("시청 직접 담당"),
@@ -611,6 +615,7 @@ namespace CivicPressure
                     v.Detail += L.T("\n건물 상태 판정: 불량 방향 60%부터 경고, 80%부터 심각입니다. 실제 화재는 항상 심각입니다.");
                 if (c.Reason == 10) v.Detail += "\n" + L.T("해금된 교육단계의 학교 미배정이 3게임 시간 지속 · 기존 주민 학력은 제외");
                 if (c.LaborExtended) v.Detail += L.T("\n고용 피해율 20% 감소 확인 · 추가 대응 시간 지급 완료");
+                if (!ServiceComplaintSite.Applies(c.Reason)) { v.Rate = rate / 100; v.OpenRate = ComplaintRules.OpenRatio(c.Reason); v.CloseRate = ComplaintRules.CloseRatio(c.Reason); }
                 if (!ServiceComplaintSite.Applies(c.Reason)) v.Road += "\n\n" + (Local(c.Reason) ? L.T("현장 관할 기준 환산 피해 ") : L.T("구 전체 환산 피해 ")) + rate.ToString("0.###") + L.T("% · 접수 > ") +
                     (ComplaintRules.OpenRatio(c.Reason)*100).ToString("0.###") + L.T("% · 종결 ≤ ") +
                     (ComplaintRules.CloseRatio(c.Reason)*100).ToString("0.###") + L.T("% (3시간 유지)");
@@ -633,7 +638,7 @@ namespace CivicPressure
                 ComplaintRecord pc;
                 if (!records.TryGetValue(pending.Key, out pc) || pc.Open || pc.Region < 0 || pc.Region >= city.Regions.Length || city.Regions[pc.Region] == null) continue;
                 RegionView pa = city.Regions[pc.Region];
-                list.Add(new ComplaintView { Key = pending.Key, Region = pc.Region, Stamp = -1, Visitor = pending.Citizen, HasRoad = true,
+                list.Add(new ComplaintView { Key = pending.Key, Region = pc.Region, Stamp = -1, Visitor = pending.Citizen, HasRoad = true, Art = pc.Reason.ToString(),
                     Title = pa.Name + " · " + Happiness.Reasons[pc.Reason] + L.T(" · 방문 접수 중"),
                     Detail = L.T("주민이 담당 행정청으로 이동하고 있습니다. 도착하면 민원이 접수되고 대응 기한이 시작됩니다. 도착하지 못하면 일반 접수로 전환됩니다."),
                     Stage = pa.OfficeTransferred ? pa.TransferStage : pa.OfficeId != 0 ? pa.Name + L.T(" 구청으로 이동 중") : L.T("시청으로 이동 중"),

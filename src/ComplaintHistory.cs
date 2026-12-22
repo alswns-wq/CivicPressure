@@ -53,6 +53,13 @@ namespace CivicPressure
             }
             return pages.ToArray();
         }
+        // Same order as Pages, for the picture beside each entry.
+        internal static int[] Reasons(int region)
+        {
+            List<int> reasons = new List<int>();
+            if (preserved == null) foreach (ComplaintOutcome e in entries) if (region < 0 || e.Region == region) reasons.Add(e.Reason);
+            return reasons.ToArray();
+        }
         internal static byte[] Save()
         {
             if (preserved != null) return (byte[])preserved.Clone();

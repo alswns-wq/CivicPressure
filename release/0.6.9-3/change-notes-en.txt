@@ -1,0 +1,8 @@
+[h1]0.6.9-3 · New look: folding files[/h1]
+[list]
+[*]The complaint, objection, suggestion, protest and happiness screens are new. Press an index tab at the side of the screen to open one file, and press it again to fold it away.
+[*]Every complaint has a picture and shows the time left and the damage at a glance. Your answer is stamped on the file.
+[*]Protests and riots appear on a small map drawn from your real streets, with burning and collapsed buildings, broken roads and the patrol cars you sent. Scroll to zoom the map and drag to move it.
+[*]Interface size (80-150%) and window animation are under On-screen display in the mod options. Drag the grip to move the tabs.
+[/list]
+The rules for complaints and protests are unchanged, and this update keeps the existing CP save format.

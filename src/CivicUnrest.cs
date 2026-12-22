@@ -30,6 +30,10 @@ namespace CivicPressure
         internal bool RouteValid;
         internal bool Announced;
         internal string Announcement;
+        internal int AnnouncedOrigin = -1, AnnouncedReason;
+        internal double AnnouncedHours;
+        internal string AnnouncedRoad = "";
+        internal UnrestScene Scene;
         internal bool Manual, Elapsed, Resolved, Rebuilt;
         internal bool LocalStage;
         internal bool MeetingPending;
@@ -387,6 +391,8 @@ namespace CivicPressure
                 {
                     view = new UnrestView { Announced = CivicRecords.Notice != null, Announcement = CivicRecords.NoticeText(city, now), Text = search != null ? L.T("행진 경로 탐색 중…") :
                         message.Length > 0 ? message : L.T("활성 시위 없음 · 행복도 ‘나쁨’ 이하에서 발생합니다.") };
+                    RallyNotice rally = CivicRecords.Notice;
+                    if (rally != null) { view.AnnouncedOrigin = rally.Origin; view.AnnouncedReason = rally.Reason; view.AnnouncedRoad = rally.Road; view.AnnouncedHours = Math.Max(0, (rally.Due - now.Ticks) / (double)GameClock.HourTicks); }
                     return;
                 }
             }
@@ -537,7 +543,7 @@ namespace CivicPressure
                 if ((!e.Police && car.m_targetBuilding != policeTarget) || (car.m_flags & Vehicle.Flags.Created) == 0 || car.m_sourceBuilding != policeStation || car.Info == null || !(car.Info.m_vehicleAI is PoliceCarAI)) policeVehicle = 0;
                 else policePosition = car.GetLastFramePosition();
             }
-            view = new UnrestView { VisualClock = now.Ticks, Active = true, Riot = e.Riot, Police = e.Police, Position = position,
+            view = new UnrestView { VisualClock = now.Ticks, Active = true, Scene = UnrestScene.Make(e, !localStage, now), Riot = e.Riot, Police = e.Police, Position = position,
                 DevPoliceUnits = PoliceDeployment.DevArrived(e),
                 DevSupportStamp = devArmedStamp,
                 DevEscapeDoors = DevDoors(e),

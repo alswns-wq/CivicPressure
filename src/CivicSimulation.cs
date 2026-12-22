@@ -111,6 +111,7 @@ namespace CivicPressure
         internal static long ReportsRevision(bool history) {lock(Gate)return history ? ComplaintHistory.Revision : CivicRecords.ReportRevision;}
         internal static TrendPoint[] Trend(int region) { lock(Gate) return HappinessTrend.Points(region); }
         internal static byte[] SaveHistory() { lock (Gate) return ComplaintHistory.Save(); }
+        internal static int[] HistoryReasons(int region) { lock (Gate) return ComplaintHistory.Reasons(region); }
         internal static string[] History(int region) { lock (Gate) return ComplaintHistory.Pages(region); }
         internal static byte[] SaveRecords() { lock (Gate) return CivicRecords.Save(); }
         internal static string[] Demands() { lock (Gate) return ProtestDemands.Pages(CivicRecords.Draft, view, CivicUnrest.View); }

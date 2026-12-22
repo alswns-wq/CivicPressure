@@ -231,9 +231,9 @@ namespace CivicPressure
             reviews.Add(r);
             while (reviews.Count > StandingRules.MaxReviews) reviews.RemoveAt(0);
             period = StandingRules.NextPeriod(period, now);
-            // Short notice only; the details are in the review window ("평가" button in the administration panel).
+            // Short notice only; the details are on the review sheet ("평가" on the happiness sheet).
             UnseenGrade = r.Grade;
-            CivicChirper.PostText(L.T("지난 7일 행정 평가: ") + r.Grade + " (" + r.Score.ToString("0") + L.T("점). 자세한 내용은 도시 행정 창의 '평가'에서 확인할 수 있습니다. #행정평가"));
+            CivicChirper.PostText(L.T("지난 7일 행정 평가: ") + r.Grade + " (" + r.Score.ToString("0") + L.T("점). 자세한 내용은 도시 행정 서류의 '평가'에서 확인할 수 있습니다. #행정평가"));
             Debug.Log("[CivicPressure] Review: grade=" + r.Grade + ", score=" + r.Score);
         }
 
@@ -806,7 +806,7 @@ namespace CivicPressure
                 string road = notice ? L.T("예고 시간이 되면 행진이 시작됩니다. 설명회·보상이나 시설 철거로 취소할 수 있습니다.")
                     : agreed ? L.T("기한 안에 지키면 구청 신뢰 +3 · 지키지 못하면: ") + consequence + L.T("\n이행 중에도 설명회·보상으로 바로 끝낼 수 있습니다.")
                     : L.T("응답하지 않거나 강행하면: ") + consequence + L.T("\n조건부 합의(비용 없음, 72시간): ") + ConditionName(condition) + " · " + ConditionGoal(o, o.Kind, condition, StandingRules.Needed(o.Kind));
-                list.Add(new ComplaintView { Key = OppositionKeyBase + (o.Road ? RoadKeyOffset + o.Building : o.Park != 0 ? 65536 + o.Park : o.Building), Region = o.Region, Stamp = o.Started, Kind = ComplaintKind.Opposition,
+                list.Add(new ComplaintView { Key = OppositionKeyBase + (o.Road ? RoadKeyOffset + o.Building : o.Park != 0 ? 65536 + o.Park : o.Building), Region = o.Region, Stamp = o.Started, Kind = ComplaintKind.Opposition, Art = ((FacilityKind)o.Kind).ToString(), Price = "₡" + cost.ToString("N0"), Terms = condition == 0 ? "" : ConditionName(condition), Outcome = consequence,
                     Title = Area(city, o.Region) + L.T(" · 시설 반대: ") + KindName(o.Kind),
                     Detail = o.Road ? RoadDetail(o, agreed, cost)
                         : agreed
@@ -821,7 +821,7 @@ namespace CivicPressure
             {
                 RegionView area = s.Region < city.Regions.Length ? city.Regions[s.Region] : null;
                 if (area == null) continue;
-                list.Add(new ComplaintView { Key = SuggestionKeyBase + s.Region * ComplaintRules.Slots + s.Reason, Region = s.Region, Stamp = s.Started, Kind = ComplaintKind.Suggestion,
+                list.Add(new ComplaintView { Key = SuggestionKeyBase + s.Region * ComplaintRules.Slots + s.Reason, Region = s.Region, Stamp = s.Started, Kind = ComplaintKind.Suggestion, Art = s.Reason.ToString(), Promised = s.Accepted,
                     Improving = s.Accepted,
                     Title = area.Name + L.T(" · 주민 건의: ") + Happiness.Reasons[s.Reason],
                     Detail = s.Accepted ? L.T("추진을 약속했습니다. 기한 안에 해당 서비스가 부족한 주민이 절반 이하로 줄면 구청 신뢰가 오릅니다.")

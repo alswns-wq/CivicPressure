@@ -142,7 +142,7 @@ namespace CivicPressure
             close.text = "X"; close.textScale = .8f;
             close.normalBgSprite = "ButtonMenu"; close.hoveredBgSprite = "ButtonMenuHovered"; close.pressedBgSprite = "ButtonMenuPressed";
             close.size = new Vector2(26, 26); close.relativePosition = new Vector3(266, 7);
-            close.tooltip = "개발자 창 숨기기 · 도시 행정 창의 DEV 버튼으로 다시 열기";
+            close.tooltip = "개발자 창 숨기기 · 색인 탭 아래 DEV 버튼으로 다시 열기";
             close.eventClick += delegate { Hide(); };
 
             Button("민원 즉시 접수 (피해 가장 큰 곳)", 44, delegate { CivicComplaints.DevRequest(CivicComplaints.DevOpen); });

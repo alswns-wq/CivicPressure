@@ -105,6 +105,7 @@ namespace CivicPressure
 
             cityLoaded = false;
             Cleanup();
+            Paper.Release();
             base.OnLevelUnloading();
         }
 
@@ -125,7 +126,6 @@ namespace CivicPressure
             if (crowd != null) UnityEngine.Object.Destroy(crowd);
             crowd = null;
             UnifiedUIButton.Release();
-            ReviewWindow.Release();
 #if DEV
             DevPanel.Release();
             if (devPanel != null) UnityEngine.Object.Destroy(devPanel.gameObject);

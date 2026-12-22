@@ -10,16 +10,18 @@ namespace CivicPressure
     internal static class ReleaseNotes
     {
         // Must match the assembly version (Major.Minor.Build). Update the notes below with every release.
-        internal const string Version = "0.6.9.2";
+        internal const string Version = "0.6.9.3";
         private static SavedString seen;
         private static bool waiting;
 
-        internal static string Title() { return Edition.ModName + " " + Version + " · " + L.T("업데이트 내역") + " - " + L.T("긴급 패치"); }
+        internal static string Title() { return Version + " " + L.T("업데이트 내역"); }
 
         internal static string Body()
         {
-            return "• " + L.T("소방·경찰·의료 범위 밖 주택과 실제 대응 대기를 구분합니다. 시신 수거 경고는 현장이 속한 구의 한 민원에 모읍니다.") +
-                "\n\n" + L.T("이 안내는 업데이트 후 한 번만 표시됩니다.") + "\n\n" + L.T("AI를 활용해 개발한 모드로, 놓친 오류가 있을 수 있습니다.\n버그·개선 제안은 Steam → CP → 토론의 고정 글\n「Bug Reports & Suggestions」에 남겨 주세요. 빠르게 확인하겠습니다.");
+            return "• " + L.T("민원·시위·행복도 창을 화면 옆에 접어 두는 서류 모양으로 새로 만들었습니다.") +
+                "\n• " + L.T("시위와 폭동은 실제 도로로 그린 약도에서 볼 수 있습니다.") +
+                "\n• " + L.T("창 크기와 애니메이션은 모드 설정의 화면 표시에서 바꿀 수 있습니다.") +
+                "\n\n" + L.T("AI를 활용한 모드입니다. 오류는 Steam 토론에 남겨 주세요.");
         }
 
         internal static bool ShouldShow(string lastShown, string current)
