@@ -4,13 +4,13 @@ A Cities: Skylines 1 mod that turns city problems into citizen complaints, admin
 
 ## Current status / 현재 상태
 
-**Released: 0.6.9-2 — Infrastructure Complaint Improvements.** This update distinguishes fire, police, and healthcare coverage from incidents awaiting a response, and groups deathcare warnings by the district where they occur. The Steam Workshop release and the [0.6.9-2 files](release/0.6.9-2/) are available.
+**Latest version: 0.6.9-3, new interface.** Complaints, objections and suggestions, protests and riots, and administration are now tabs at the side of the screen that open as files. Protests and riots are drawn on a small map of your city's real streets. The [0.6.9-3 files](release/0.6.9-3/) are here, with the full [change notes](release/0.6.9-3/change-notes-en.txt). Steam Workshop updates are published separately.
 
-City Council is under development in a separate local development version, 0.7.3.4; it has not been released. The source in this repository is for the released 0.6.9-2 version.
+City Council is under development in a separate local version and has not been released. The source in this repository is for 0.6.9-3.
 
-**출시: 0.6.9-2 — 인프라 민원 판정 개선.** 소방·치안·의료 서비스 범위와 실제 사건 대기를 구분하고, 시신 수거 경고는 현장 관할 구에 모읍니다. Steam 창작마당과 [0.6.9-2 배포 파일](release/0.6.9-2/)에서 확인할 수 있습니다.
+**최신 버전: 0.6.9-3, 화면 개편.** 민원, 반대·건의, 시위·폭동, 도시 행정 화면이 화면 옆 탭으로 바뀌었고, 누르면 서류처럼 펼쳐집니다. 시위와 폭동은 내 도시의 실제 도로로 그린 약도에 표시됩니다. [0.6.9-3 배포 파일](release/0.6.9-3/)과 [변경 내역](release/0.6.9-3/change-notes-ko.txt)을 여기서 볼 수 있습니다. Steam 창작마당 업데이트는 따로 게시합니다.
 
-시의회는 별도의 로컬 개발본 0.7.3.4에서 개발 중이며 아직 출시되지 않았습니다. 이 저장소의 소스는 출시된 0.6.9-2 버전입니다.
+시의회는 별도의 로컬 개발본에서 개발 중이며 아직 출시되지 않았습니다. 이 저장소의 소스는 0.6.9-3 버전입니다.
 
 ## Features
 
