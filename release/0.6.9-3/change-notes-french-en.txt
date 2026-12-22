@@ -1,0 +1,5 @@
+[h1]0.6.9-3 · French added[/h1]
+[list]
+[*]French is now available, translated by a subscriber. It is used automatically when the game is in French, and you can also pick it in the mod options.
+[*]During a riot, the tab tooltip said "Start riot" in every language except Korean. It now says "Riot in progress".
+[/list]

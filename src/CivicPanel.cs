@@ -146,13 +146,13 @@ namespace CivicPressure
             Tab(Complaints, counts[0].ToString(), counts[0] > 0, urgent[0], false, L.T("미해결 민원 ") + unresolved);
             Tab(Opinions, counts[1].ToString(), counts[1] > 0, urgent[1], false, "");
             Tab(Unrest, unrest.Active || unrest.Announced ? "1" : "0", unrest.Active || unrest.Announced, unrest.Active, unrest.Riot,
-                unrest.Active ? unrest.Riot ? L.T("폭동 발생") : L.T("시위 진행 중") : unrest.Announced ? L.T("집회 사전 예고") : "");
+                unrest.Active ? unrest.Riot ? L.T("폭동 진행 중") : L.T("시위 진행 중") : unrest.Announced ? L.T("집회 사전 예고") : "");
             string grade = CivicStanding.UnseenGrade;
             Tab(Happy, double.IsNaN(score) ? "–" : Math.Floor(score).ToString("0"), !double.IsNaN(score), score < 40, false, grade.Length > 0 ? L.T("새 행정 평가 ") + grade : "");
             // A complaint that has just arrived pushes its tab out for a moment.
             if (newestComplaints >= 0 && counts[0] > newestComplaints) Pop(Complaints);
             newestComplaints = counts[0];
-            statusText = unrest.Active ? unrest.Riot ? L.T("폭동 발생") : L.T("시위 진행 중") : unresolved > 0 ? L.T("미해결 민원 ") + unresolved : L.T("도시 행정");
+            statusText = unrest.Active ? unrest.Riot ? L.T("폭동 진행 중") : L.T("시위 진행 중") : unresolved > 0 ? L.T("미해결 민원 ") + unresolved : L.T("도시 행정");
             if (!unrest.Active && CivicStanding.UnseenGrade.Length > 0) statusText = L.T("새 행정 평가 ") + CivicStanding.UnseenGrade;
             UnifiedUIButton.SetTooltip(statusText);
         }

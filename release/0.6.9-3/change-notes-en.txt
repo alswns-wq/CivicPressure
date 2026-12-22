@@ -6,3 +6,6 @@
 [*]If the text is too small or too big, change the interface size (80-150%) under On-screen display in the mod options. The window animation setting is there too. Drag the grip to move the tabs.
 [/list]
 The complaint and protest rules and the CP save format of existing cities have not changed.
+
+I am currently working on a large update (City Council), so updates are taking a little longer than usual.
+Thank you for your patience.
