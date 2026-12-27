@@ -13,6 +13,8 @@ namespace CivicPressure
         internal int Housed, Unlocated;
         internal int[] Affected;
         internal int[] Severe;
+        internal int[] Schools;
+        internal int[] Seekers, Openings; // City total only.
         internal int Buildings, Abandoned, WarningBuildings, SevereBuildings;
         internal double Score;
         internal string Office;
@@ -98,6 +100,8 @@ namespace CivicPressure
         }
         internal static void LoadComplaints(byte[] bytes) { lock (Gate) CivicComplaints.Load(bytes); }
         internal static byte[] SaveComplaints() { lock (Gate) return CivicComplaints.Save(); }
+        internal static void LoadExcess(byte[] bytes) { lock (Gate) CivicComplaints.LoadExcess(bytes); }
+        internal static byte[] SaveExcess() { lock (Gate) return CivicComplaints.SaveExcess(); }
         internal static void LoadRecords(byte[] bytes) { lock (Gate) CivicRecords.Load(bytes); }
         internal static void LoadHistory(byte[] bytes) { lock (Gate) ComplaintHistory.Load(bytes); }
         internal static void LoadTrend(byte[] bytes) { lock(Gate) HappinessTrend.Load(bytes); }
@@ -173,6 +177,10 @@ namespace CivicPressure
                 selected = 0;
                 transferBaselineReady = false;
                 Requests.Clear();
+                Array.Clear(districtLive, 0, districtLive.Length);
+#if DEV
+                districtsWatched = false;
+#endif
             }
         }
 
@@ -221,10 +229,10 @@ namespace CivicPressure
             lock (Gate) { refreshRequested = true; dirty = true; }
         }
 
-        internal static bool Live(Building building)
+        internal static bool Live(Building building) { return Live(building.m_flags); }
+        internal static bool Live(Building.Flags flags)
         {
-            return (building.m_flags & Building.Flags.Created) != 0 &&
-                (building.m_flags & (Building.Flags.Deleted | Building.Flags.Demolishing)) == 0;
+            return (flags & Building.Flags.Created) != 0 && (flags & (Building.Flags.Deleted | Building.Flags.Demolishing)) == 0;
         }
 
         internal static bool Assignable(Building building)
@@ -248,11 +256,12 @@ namespace CivicPressure
                     Building[] buildings = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
                     DistrictManager districts = Singleton<DistrictManager>.instance;
                     ticks++;
+                    WatchDistricts(districts);
                     if (ticks % 60 == 0 || dirty || Requests.Count > 0)
                     {
+                        // The complaint pass below publishes once a second; only a change needs a snapshot of its own.
                         ValidateHalls(buildings, districts);
-                        while (Requests.Count > 0) Apply(Requests.Dequeue(), buildings, districts);
-                        dirty = true;
+                        while (Requests.Count > 0) { Apply(Requests.Dequeue(), buildings, districts); dirty = true; }
                     }
                     SimulationManager simulation = Singleton<SimulationManager>.instance;
                     // Mod hours follow the day/night cycle, so complaints do not rush by without Real Time (GameClock).
@@ -276,13 +285,13 @@ namespace CivicPressure
                     if (refreshRequested) { scan = null; nextScan = 0; refreshRequested = false; scanWasManual = true; }
                     if (scan == null && clock >= nextScan)
                     {
-                        scan = new CityCensus(buildings.Length);
+                        scan = new CityCensus(buildings.Length) { Started = now.Ticks };
                         dirty = true;
                     }
                     if (scan != null && scan.Step())
                     {
                         completed = scan;
-                        CivicComplaints.Census(completed);
+                        CivicComplaints.Census(completed); CivicComplaints.Counted(completed.Started, now.Ticks);
                         scan = null;
                         nextScan = clock + 10 * System.Diagnostics.Stopwatch.Frequency;
                         censusUpdatedUtc = DateTime.UtcNow;
@@ -297,7 +306,8 @@ namespace CivicPressure
                         scanWasManual = false;
                         dirty = true;
                     }
-                    if (scan != null && ticks % 8 == 0) dirty = true;
+                    // A whole snapshot is about 0.5 MB in a city with many complaints; the progress number does not need one.
+                    if (scan != null) view.ScanProgress = scan.Progress;
                     if (dirty) { Publish(buildings, districts); dirty = false; }
                     if (promiseKey >= 0) { CivicComplaints.Decide(promiseKey, decisionStamp, decisionAccept, decisionAgree, view, now); promiseKey = -1; nextComplaints = 0; }
                     if (clock >= nextComplaints)
@@ -319,6 +329,39 @@ namespace CivicPressure
             }
         }
 
+        // A district erased and redrawn between two publishes reuses its number, so the published snapshot never sees
+        // the gap and the old district's streaks would stick to the new one. Watch the created flags every
+        // simulation tick instead: the number cannot be released and taken again inside one tick.
+        private static readonly bool[] districtLive = new bool[256];
+#if DEV
+        private static bool districtsWatched; // The first tick of a city sees every district as new; say nothing then.
+#endif
+        private static void WatchDistricts(DistrictManager districts)
+        {
+            District[] buffer = districts.m_districts.m_buffer;
+            for (int i = 1; i < districtLive.Length; i++)
+            {
+                bool live = i < buffer.Length && (buffer[i].m_flags & District.Flags.Created) != 0;
+                if (districtLive[i] && !live)
+                {
+                    ComplaintRecurrence.Dropped(i); CivicComplaints.Dropped(i); HappinessTrend.Dropped(i);
+                    CivicRecords.Dropped(i); CivicStanding.Dropped(i);
+#if DEV
+                    // District numbers are invisible in game, so this is the only way to watch a number be reused.
+                    Debug.Log("[CivicPressure] District " + i + " released: recurrence streak, trust and opposition cleared.");
+#endif
+                }
+#if DEV
+                else if (!districtLive[i] && live && districtsWatched)
+                    Debug.Log("[CivicPressure] District " + i + " created: " + districts.GetDistrictName(i) + ".");
+#endif
+                districtLive[i] = live;
+            }
+#if DEV
+            districtsWatched = true;
+#endif
+        }
+
         private static void ValidateHalls(Building[] buildings, DistrictManager districts)
         {
             for (int i = 0; i < halls.Length; i++)
@@ -331,6 +374,7 @@ namespace CivicPressure
                         (districts.m_districts.m_buffer[i].m_flags & District.Flags.Created) != 0 &&
                         districts.GetDistrict(buildings[hall.Building].m_position) == i;
                 if (valid) continue;
+                dirty = true;
                 halls[i] = new HallRecord();
                 status = L.T("철거·건물 교체·지구 변경으로 행정 건물 지정을 해제했습니다.");
                 Debug.Log("[CivicPressure] Invalid hall designation cleared: district=" + i + ", building=" + hall.Building);
@@ -366,6 +410,9 @@ namespace CivicPressure
 
         internal static string BuildingName(ushort id)
         {
+            // Workshop sub-buildings often have no title of their own.
+            ushort parent = Singleton<BuildingManager>.instance.m_buildings.m_buffer[id].m_parentBuilding;
+            if (parent != 0) id = parent;
             return Singleton<BuildingManager>.instance.GetBuildingName(id, default(InstanceID));
         }
 
@@ -446,6 +493,7 @@ namespace CivicPressure
                         Housed = completed.Housed[i],
                         Affected = projection.Affected[i],
                         Severe = projection.Severe[i],
+                        Schools = projection.Schools[i],
                         Buildings = completed.Buildings[i], Abandoned = completed.Abandoned[i],
                         WarningBuildings = completed.Warning[i], SevereBuildings = completed.Major[i],
                         // Trust bonus and opposition penalties (CivicStanding) on top of the measured score.
@@ -484,7 +532,8 @@ namespace CivicPressure
             if (CivicComplaints.Error.Length > 0) next.Status = CivicComplaints.Error;
             if (CivicRecords.Error.Length > 0) next.Status = CivicRecords.Error;
             if (ComplaintRecurrence.Error.Length > 0) next.Status = ComplaintRecurrence.Error;
-            HappinessTrend.Capture(next, Singleton<SimulationManager>.instance.m_currentGameTime.Ticks);
+            // Right after loading some harm is not measured yet; that would draw a rise that never happened.
+            if (!CivicComplaints.Settling) HappinessTrend.Capture(next, Singleton<SimulationManager>.instance.m_currentGameTime.Ticks);
             if (completed != null)
             {
                 if (transferBaselineReady)
@@ -538,6 +587,7 @@ namespace CivicPressure
             CivicSimulation.Load(serializableDataManager.LoadData(HallSave.Key));
             CivicUnrest.Load(serializableDataManager.LoadData(UnrestSave.Key));
             CivicSimulation.LoadComplaints(serializableDataManager.LoadData(ComplaintSave.Key));
+            CivicSimulation.LoadExcess(serializableDataManager.LoadData(CivicComplaints.ExcessKey));
             CivicSimulation.LoadRecords(serializableDataManager.LoadData(CivicRecords.Key));
             CivicSimulation.LoadHistory(serializableDataManager.LoadData(ComplaintHistory.Key));
             CivicSimulation.LoadTrend(serializableDataManager.LoadData(HappinessTrend.Key));
@@ -554,6 +604,7 @@ namespace CivicPressure
             serializableDataManager.SaveData(HallSave.Key, data);
             serializableDataManager.SaveData(UnrestSave.Key, CivicUnrest.Save());
             serializableDataManager.SaveData(ComplaintSave.Key, CivicSimulation.SaveComplaints());
+            serializableDataManager.SaveData(CivicComplaints.ExcessKey, CivicSimulation.SaveExcess());
             serializableDataManager.SaveData(CivicRecords.Key, CivicSimulation.SaveRecords());
             serializableDataManager.SaveData(ComplaintHistory.Key, CivicSimulation.SaveHistory());
             serializableDataManager.SaveData(HappinessTrend.Key, CivicSimulation.SaveTrend());

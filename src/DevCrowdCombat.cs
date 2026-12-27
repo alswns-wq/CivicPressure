@@ -124,7 +124,7 @@ namespace CivicPressure
             devBattleClock+=delta; devTime=devBattleClock; devCenter=state.Position;
             DevMedicTick(delta);
             // Walkers already interpolate the published game clock, including pause/speed changes.
-            float fleeMeters=!devFleeStarted ? 0 : (float)Math.Max(0,Math.Min(1,devWalkHours-devFleeHours))*300;
+            float marchMeters=!devFleeStarted ? 0 : (float)Math.Max(0,Math.Min(1,devWalkHours-devFleeHours))*UnrestRules.Speed(true);
             devFleeHours=devWalkHours; devFleeStarted=true;
             DevPoliceUnitView[] arrived=state.DevPoliceUnits;
             bool hasPolice=state.Police && arrived!=null && arrived.Length>0;
@@ -133,7 +133,7 @@ namespace CivicPressure
                 devSuppressing=true; devBattleLead=state.PoliceVehicle; devBattleOutcome=0; devEndAt=0;
                 DevResetLines();
                 devBattleCars.Clear(); Array.Clear(devPolice,0,devPolice.Length); devNextGas=devBattleClock+2;
-                for(int i=0;i<88;i++) if(devRioters[i]!=null && !devRioters[i].Dead && !devRioters[i].Fleeing) { devRioters[i].Position=devRiotPlaces[i]; devRioters[i].Detained=false; }
+                for(int i=0;i<88;i++) if(devRioters[i]!=null && !devRioters[i].Dead && !devRioters[i].Fleeing) { devRioters[i].Position=devRiotPlaces[i]; devRioters[i].MotionRoute=null; devRioters[i].Detained=false; }
                 foreach(GameObject item in devBarricades) if(item!=null) Destroy(item); devBarricades.Clear();
                 DevCombatResult.Current=null; DevCombatResult.Resolving=false;
             }
@@ -171,16 +171,15 @@ namespace CivicPressure
             if(devBattleOutcome==0 && hasPolice) DevLineTick(road,delta);
             if(devBattleOutcome<=0) DevPlanLoot(road);
             // Movement/state continues offscreen. Poses and particles alone are distance culled.
-            int resisting=0, alive=0, remaining=0, fleeing=0;
+            int resisting=0, alive=0, fleeing=0;
             for(int i=0;i<88;i++)
             {
-                DevCombatant person=devRioters[i]; if(person==null) { resisting++; remaining++; continue; }
+                DevCombatant person=devRioters[i]; if(person==null) { resisting++; continue; }
                 person.Moving=false;
                 if(person.Gone) continue;
                 if(person.Dead) { DevRecordDeath(person,false,i); continue; }
-                remaining++;
                 if(person.Detained) continue;
-                if(person.Fleeing) { fleeing++; DevFlee(person,road,fleeMeters); devRiotPlaces[i]=person.Position; continue; }
+                if(person.Fleeing) { fleeing++; DevFlee(person,road,delta*DevCombatRules.FleeSpeed); devRiotPlaces[i]=person.Position; continue; }
                 resisting++;
                 if(devRiotBorrowed[i]) { if(person.Pickup!=null) person.Pickup.Release(); person.Position=devRiotPlaces[i]; person.MotionRoute=null; continue; }
                 if(DevCombatRules.Down(devBattleClock,person.DownUntil)) continue;
@@ -200,7 +199,7 @@ namespace CivicPressure
                 else if(DevPickupWeapon(person,road,delta)) { }
                 else if(devBattleOutcome==0 && hasPolice) DevJoinLine(i,person,road,delta);
                 else if(devBattleOutcome<0) {
-                    if(devVictoryMarch) { if(state.DevRoad!=null) DevVictoryAdvance(person,road,fleeMeters*(UnrestRules.Speed(true)/300f)); }
+                    if(devVictoryMarch) { if(state.DevRoad!=null) DevVictoryAdvance(person,road,marchMeters); }
                     else DevVictoryPatrol(i,person,road,delta);
                 }
                 devRiotPlaces[i]=person.Position;
@@ -218,7 +217,7 @@ namespace CivicPressure
                     continue;
                 }
                 alive++;
-                if(officer.Prisoner>=0) { if(!DevAssignEscort(officer,road,arrived) || !DevEscort(officer,road,delta)) DevReleasePrisoner(officer,state); continue; }
+                if(officer.Prisoner>=0) { DevCustody(officer,road,arrived,state,delta); continue; }
                 if(devBattleOutcome==0) DevAdvanceOfficer(officer,road,delta);
             }
             if(devBattleOutcome==0 && hasPolice && delta>0 && devBattleClock>=devNextDecision)
@@ -284,7 +283,7 @@ namespace CivicPressure
                 devBattleOutcome=DevCombatRules.Outcome(resisting,alive,pending);
                 if(devBattleOutcome!=0) { DevCombatResult.Resolving=true; devEndAt=devBattleClock+8; }
             }
-            if(devBattleOutcome>0 && remaining==0) DevPublishCombat(true);
+            DevCloseWonCombat();
             if(devBattleOutcome<0) {
                 DevMakeBarricade(road);
                 if(devBattleClock>=devEndAt && devSuppressing) DevPublishCombat(false);
@@ -352,8 +351,9 @@ namespace CivicPressure
         private void DevFlee(DevCombatant person,DevRoadRibbon road,float meters)
         {
             if(DevCombatRules.Down(devBattleClock,person.DownUntil)) return;
-            float station,side; Vector3 forward;
-            road.Project(person.Position,out station,out side);
+            Vector3 forward;
+            DevLocate(person,road);
+            float station=person.Station;
             if(person.ExitRoute!=road.Points || person.ExitLimit!=road.Limit) {
                 road.Project(person.Exit,out person.ExitStation,out person.ExitSide);
                 if(person.ExitStation>road.Limit) {
@@ -363,14 +363,19 @@ namespace CivicPressure
                 }
                 person.ExitRoute=road.Points; person.ExitLimit=road.Limit; person.ExitApproach=false;
             }
-            // Commit to the short doorway approach; projecting it back onto a corner can otherwise loop.
+            // Walk by the stored station, then commit to the doorway: projecting back onto a sharp corner every frame can loop.
             Vector3 before=person.Position;
             if(Math.Abs(person.ExitStation-station)<=1) person.ExitApproach=true;
-            if(!person.ExitApproach) person.Position=road.At(Mathf.MoveTowards(station,person.ExitStation,meters),Mathf.MoveTowards(side,person.ExitSide,meters),out forward);
-            else person.Position=Vector3.MoveTowards(person.Position,person.Exit,meters);
+            if(!person.ExitApproach) {
+                person.Station=Mathf.MoveTowards(station,person.ExitStation,meters); person.Side=Mathf.MoveTowards(person.Side,person.ExitSide,meters);
+                person.Position=road.At(person.Station,person.Side,out forward);
+            }
+            else { person.Position=Vector3.MoveTowards(person.Position,person.Exit,meters); person.MotionRoute=null; }
             person.Travel=person.Position-before; person.Moving=person.Travel.sqrMagnitude>.000001f;
             if((person.Position-person.Exit).sqrMagnitude<.4f) person.Gone=true;
         }
+        // Whoever runs has left the riot: it ends once nobody resists at the scene, after a moment to clear out.
+        private void DevCloseWonCombat() { if(devBattleOutcome>0 && devBattleClock>=devEndAt) DevPublishCombat(true); }
         private void DevPublishCombat(bool policeWon)
         { DevCombatResult.Current=new DevCombatResult { Stamp=devRiotStamp,Lead=devBattleLead,PoliceWon=policeWon }; }
         private static Vector3 DevVisualOffset(DevCombatant person,DevRoadRibbon road,Quaternion facing,DevCombatMotion pose)

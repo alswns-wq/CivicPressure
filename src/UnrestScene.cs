@@ -61,7 +61,7 @@ namespace CivicPressure
     {
         internal const float W = 310, H = 112;
         private const int TW = 620, TH = 224;
-        private static readonly Color32 Ground = new Color32(225, 232, 231, 255), House = new Color32(198, 209, 212, 255);
+        private static readonly Color32 Ground = new Color32(225, 232, 231, 255), House = new Color32(198, 209, 212, 255), Highway = new Color32(240, 150, 40, 255);
         internal int Burning, Fallen, Broken;
         private const float Closest = .15f, Widest = 17280f / TH; // meters per pixel: one street corner to the whole map
         private readonly UIPanel panel;
@@ -203,9 +203,10 @@ namespace CivicPressure
             Move(view, true);
         }
 
-        internal void PaintNotice(CityView city, int origin)
+        internal void PaintNotice(CityView city, int origin, long since)
         {
-            stamp = -2 - origin;
+            // One notice, one stamp: the zoom kept for it must not reach the next notice or the next city.
+            stamp = -1 - since;
             Building[] buildings = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
             RegionView region = origin >= 0 && origin < city.Regions.Length ? city.Regions[origin] : null;
             ushort office = region != null && region.OfficeTransferred ? region.ServiceOfficeId : region != null && region.OfficeId != 0 ? region.OfficeId : city.CityHallId;
@@ -285,6 +286,7 @@ namespace CivicPressure
                 bool mark = i == markA || i == markB;
                 Block(p, buildings[i].m_angle, Mathf.Max(mark ? 7 * meters : 0, buildings[i].m_width * 3.3f), Mathf.Max(mark ? 7 * meters : 0, buildings[i].m_length * 3.3f), mark ? Paper.Ink : House);
             }
+            List<ushort> highways = new List<ushort>();
             for (int i = 1; i < roads.Length; i++)
             {
                 if ((roads[i].m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted)) != NetSegment.Flags.Created) continue;
@@ -292,9 +294,14 @@ namespace CivicPressure
                 if (p.x < left - 120 || p.x > right + 120 || p.z < bottom - 120 || p.z > top + 120) continue;
                 NetInfo info = roads[i].Info;
                 if (info == null || info.m_class == null || info.m_class.m_service != ItemClass.Service.Road || info.m_netAI == null || info.m_netAI.IsUnderground()) continue;
-                Road(roads[i], Mathf.Max(Mathf.Clamp(14 / meters, 1.2f, 3.5f), info.m_halfWidth * 1.7f / meters), Color.white);
+                RoadBaseAI ai = info.m_netAI as RoadBaseAI;
+                if (ai != null && ai.m_highwayRules) highways.Add((ushort)i);
+                else Road(roads[i], Width(info), Color.white);
             }
+            foreach (ushort id in highways) Road(roads[id], Width(roads[id].Info), Highway); // on top, so crossings do not cut the line
         }
+
+        private float Width(NetInfo info) { return Mathf.Max(Mathf.Clamp(14 / meters, 1.2f, 3.5f), info.m_halfWidth * 1.7f / meters); }
 
         private void Road(NetSegment road, float width, Color32 color)
         {

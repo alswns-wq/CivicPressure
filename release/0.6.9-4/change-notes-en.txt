@@ -1,0 +1,29 @@
+[h1]0.6.9-4 · Riot fixes[/h1]
+[list]
+[*]Fixed riots not starting when you selected a district and pressed the riot button. If the district is far from City Hall, the riot now starts on its road closest to City Hall.
+[*]Fixed riots never ending because police could not catch the last few people, or because people who had fled were still running. A riot now ends once nobody at the scene is resisting. As before, you need to send police to stop a riot.
+[*]Fixed excessive-force complaints disappearing when you loaded a saved city.
+[*]Unassigned-student complaints now show how many students lack a place in elementary school, high school and university.
+[*]Fixed students at campus universities, and teens who cannot enter high school because they never finished elementary school, being counted as unassigned.
+[*]Job complaints now show job seekers and openings by education, and which jobs or schools to add. The advice appears on difficulty 1 to 3 only.
+[*]Unemployment, staff shortage and skilled staff shortage are now one complaint per district, and only the largest of the three lowers happiness. People who only just lost a job are not counted. Districts that already have several of these complaints keep them until they close.
+[*]The deadline of a job complaint now pauses while matching jobs are being filled.
+[*]Changed what counts as a recurrence. A problem that returns more than a calendar year after it was solved is now a new complaint. One that returns in the second half of the recurrence period costs half as much.
+[*]Fixed homes near a fire station being counted as outside fire coverage. New fire stations and roads now count without opening the fire info view.
+[*]Fixed school and housing complaints, and ongoing protests, resolving on their own right after you loaded a city.
+[*]Fixed residents' opposition disappearing when you moved a facility or added a junction to a road. If a facility stands in a district without residents, the nearest homes now object.
+[*]Fixed rioters attacking police cars on their way to the scene, and vehicles vanishing from the road where a protest started.
+[*]Fixed marches from a district office to City Hall walking back the way they came.
+[*]Fixed fire engines and ambulances on a call being unable to pass a road closed by a protest or riot.
+[*]Fixed ambulances not coming for injured officers at 2x and 3x speed.
+[*]Fixed homes beside a park gate or cable car station being counted as having no park or public transport. Walking tour and sightseeing bus stops no longer count as public transport.
+[*]Protests over jobs or staff shortages now give the district office three times as long, as the guide says.
+[*]Fixed the city page showing a different citywide happiness score in the list and in the details.
+[*]Reduced the memory the mod uses.
+[*]Noise complaints now take you to the building that has the noise warning.
+[*]New cities no longer get public transport or park complaints before those services are unlocked.
+[*]Missed complaint deadlines now count in the city review even in districts without an office.
+[*]Highways are now orange on the street map.
+[*]Fixed the List, Previous and Next buttons disappearing after you answered a complaint.
+[/list]
+Existing cities keep working as before. The only save change is a new entry that stores excessive-force complaints.

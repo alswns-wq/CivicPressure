@@ -139,7 +139,7 @@ namespace CivicPressure
             state.Event=null; state.NextEligible=now.Ticks+GameClock.Hours(24);
             closure=null; policeTarget=0; policeVehicle=0; policeStation=0; dispatch=false; nextDispatch=0;
             passedRoad=0; passedIndex=0; onward=null; nextOnward=0; meetingTarget=null;
-            search=null; manualRequest=0; manualSearch=false; riotSearch=false;
+            search=null; oppositionSearch=null; manualRequest=0; manualSearch=false; riotSearch=false;
             ClearRecovery(); CivicComplaints.End(e.Origin,now.Ticks);
             message=L.T("시위·폭동을 강제종료했습니다. 남은 민원은 유지됩니다.");
             view=new UnrestView {Text=message};

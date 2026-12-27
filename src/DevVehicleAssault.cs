@@ -185,6 +185,7 @@ namespace CivicPressure
         private static readonly DevVehicleAssault[] vehicleJobs=new DevVehicleAssault[65536];
         private void Track() { if(vehicle!=0) Interlocked.Exchange(ref vehicleJobs[vehicle],this); }
         private static DevVehicleAssault Find(ushort id) { return id==0 ? null : Interlocked.CompareExchange(ref vehicleJobs[id],null,null); }
+        internal static bool Attacked(ushort id) { return Find(id)!=null; }
         private static DevAssaultView FindView(ushort id) { DevVehicleAssault job=Find(id); return job==null ? null : job.view; }
         internal static volatile string Status = "";
 
@@ -243,7 +244,7 @@ namespace CivicPressure
                 ready = false; emptyAssaultArea=null; Interlocked.Exchange(ref pending, null); Interlocked.Exchange(ref clearRequested, 0);
                 foreach(DevVehicleAssault job in jobs) job.Cleanup("차량 시험 종료");
                 Array.Clear(vehicleJobs,0,vehicleJobs.Length);
-                ClearWrecks(); autoScanFrame = 0; parkedRiot = 0; parkedHits = 0;
+                ClearWrecks(); autoScanFrame = nextRetirement = 0; parkedRiot = 0; parkedHits = 0;
                 if (hooks != null) { hooks.UnpatchAll("CivicPressure.DevVehicleAssault"); hooks = null; }
             }
         }

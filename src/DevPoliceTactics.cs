@@ -219,11 +219,14 @@ namespace CivicPressure
         internal long Stamp;
         internal ushort Lead;
         internal bool PoliceWon;
+        // A defeat belongs to one convoy. A win ends the riot itself, even if the lead car left or was wrecked meanwhile.
         internal static bool Matches(DevCombatResult result,long stamp,ushort lead)
-        { return result!=null && result.Stamp==stamp && lead!=0 && result.Lead==lead; }
+        { return result!=null && result.Stamp==stamp && (result.PoliceWon || (lead!=0 && result.Lead==lead)); }
     }
     internal static class DevCombatRules
     {
+        // Metres per simulated second, like the rest of the battle: a slowed calendar (Real Time) must not slow the escape.
+        internal const float FleeSpeed=6.6f;
         internal static int Crew(ushort car) { return 2+car%4; }
         internal static bool LiveRound(DevCombatant person,float now,double roll)
         {

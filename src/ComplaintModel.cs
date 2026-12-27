@@ -64,6 +64,8 @@ namespace CivicPressure
         internal long ImprovingSince;
         internal bool Open, Warned, Promised;
         internal bool RecheckingService, ServiceAlerted;
+        // Raised after a police-suppressed riot. Saved under its own key (CivicComplaints.ExcessKey).
+        internal bool Excess;
         internal double LaborBaseline;
         internal bool LaborExtended;
     }
@@ -76,6 +78,13 @@ namespace CivicPressure
         internal static bool Slow(int reason) { return reason == 9 || reason == 10 || (reason >= 22 && reason <= 24); }
         internal static bool Essential(int reason) { return reason == 3 || reason == 13 || reason == 14 || reason == 18 || reason == 25; }
         internal static double OpenRatio(int reason) { return Essential(reason) ? .001 : reason == 9 ? .05 : Labor(reason) ? .03 : reason == 6 ? .02 : .01; }
+        // Enough matching jobs or workers exist, so what is left is the game's own hiring time: the clock stops, but an expired deadline stays expired.
+        internal static void Pause(ComplaintRecord c, long elapsed, long now)
+        {
+            if (elapsed <= 0 || c.Deadline <= now - elapsed) return;
+            c.Deadline += elapsed;
+            if (c.OfficeUntil > 0) c.OfficeUntil += elapsed;
+        }
         internal static double Rate(int affected, int severe, int residents) { return residents <= 0 ? 0 : Happiness.Weighted(affected, severe, residents) / residents; }
         internal static bool Recovered(int reason, int affected, int severe, int residents)
         { return Rate(affected, severe, residents) <= CloseRatio(reason); }

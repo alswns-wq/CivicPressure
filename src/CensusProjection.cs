@@ -7,13 +7,17 @@ namespace CivicPressure
         internal readonly int DifficultyLevel;
         internal readonly double[] Scores = new double[256];
         internal readonly int[][] Affected = new int[256][], Severe = new int[256][];
+        internal readonly int[][] Schools = new int[256][];
         internal readonly RegionView Total;
         internal CensusProjection(CityCensus source)
         {
             Source=source; DifficultyLevel=Difficulty.Level;
-            Total=new RegionView{Name=L.T("도시 전체 집계"),Affected=new int[Happiness.Weights.Length],Severe=new int[Happiness.Weights.Length]};
+            Total=new RegionView{Name=L.T("도시 전체 집계"),Affected=new int[Happiness.Weights.Length],Severe=new int[Happiness.Weights.Length],Schools=(int[])source.UnlocatedSchools.Clone(),
+                Seekers=(int[])source.Seekers.Clone(),Openings=(int[])source.Openings.Clone()};
             for(int i=0;i<256;i++){
                 Affected[i]=(int[])source.Affected[i].Clone();Severe[i]=(int[])source.Severe[i].Clone();
+                Schools[i]=new int[Total.Schools.Length];
+                for(int j=0;j<Total.Schools.Length;j++){Schools[i][j]=source.Schools[i,j];Total.Schools[j]+=Schools[i][j];}
                 Scores[i]=Happiness.Score(source.Residents[i],Affected[i],Severe[i],source.Abandoned[i],source.Buildings[i]);
                 Total.Residents+=source.Residents[i];Total.Buildings+=source.Buildings[i];Total.Abandoned+=source.Abandoned[i];
                 Total.WarningBuildings+=source.Warning[i];Total.SevereBuildings+=source.Major[i];

@@ -78,7 +78,7 @@ namespace CivicPressure
                     {
                         Vehicle car = cars[id]; ushort next = car.m_nextGridVehicle;
                         Vector3 origin; float distance = presence.Near(car.GetLastFramePosition(), out origin);
-                        if (Find(id)==null && !wrecks.ContainsKey(id) && distance <= 18 * 18
+                        if (Find(id)==null && !PoliceDeployment.Owns(id) && !wrecks.ContainsKey(id) && distance <= 18 * 18
                             && riot.DevRoad != null && (riot.DevRoad.Constrain(car.GetLastFramePosition()) - car.GetLastFramePosition()).sqrMagnitude < 1
                             && distance < closest && DevVehicleAssaultRules.Eligible(car, car.Info != null && car.Info.m_vehicleAI!=null && DevVehicleAssaultRules.RoadVehicle(car.Info.m_vehicleAI.GetType())))
                         {

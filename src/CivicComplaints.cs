@@ -11,7 +11,9 @@ namespace CivicPressure
         internal byte Region;
         internal uint BuildIndex;
         internal int Residents;
-        internal readonly int[] Affected = new int[ComplaintRules.ReasonCount], Severe = new int[ComplaintRules.ReasonCount];
+        // Null on a road where nobody is harmed, which is most of them.
+        internal int[] Affected, Severe;
+        internal void Count() { if (Affected == null) { Affected = new int[ComplaintRules.ReasonCount]; Severe = new int[ComplaintRules.ReasonCount]; } }
     }
     internal enum ComplaintKind { Complaint = 0, Opposition = 1, Suggestion = 2 }
     internal sealed class ComplaintView
@@ -29,7 +31,8 @@ namespace CivicPressure
         internal uint Visitor;
         internal ComplaintKind Kind;
         // Shown by the paper only: picture, stamp, damage meter (fractions) and the terms of a facility answer.
-        internal string Art = "", Voice = "", Price = "", Terms = "", Outcome = "";
+        internal int[] Seekers, Openings;
+        internal string Art = "", Voice = "", Schools = "", JobAdvice = "", Price = "", Terms = "", Outcome = "";
         internal bool Promised;
         internal double Rate = -1, OpenRate, CloseRate;
         internal Vector3 Position;
@@ -55,10 +58,11 @@ namespace CivicPressure
                 c.ImprovingSince = GameClock.Rebase(c.ImprovingSince, now, factor);
             }
             nextOddCheck = GameClock.Rebase(nextOddCheck, now, factor);
+            recount = GameClock.Rebase(recount, now, factor);
         }
         // Simulation/save/UI serialization follows CivicSimulation.Gate; UI sees immutable snapshots.
         private static readonly Dictionary<int, ComplaintRecord> records = new Dictionary<int, ComplaintRecord>();
-        private static byte[] preserved;
+        private static byte[] preserved, preservedExcess;
         private static int newsBudget = 3, groupedNews;
         private static readonly System.Random random = new System.Random();
         private static long nextOddCheck;
@@ -74,6 +78,17 @@ namespace CivicPressure
         }
         private static readonly Dictionary<int, ServiceTotals> serviceTotals = new Dictionary<int, ServiceTotals>();
         private static bool serviceCensusReady;
+        // Waiting times are not saved: for a while after loading, harm that needs a wait reads as zero. Zero means solved
+        // again once a census has finished that began three hours after the first one ended.
+        private static long recount;
+        private static bool measured;
+        internal static bool Settling { get { return !measured; } }
+        internal static void Counted(long started, long now)
+        {
+            if (recount == 0) recount = now + GameClock.Hours(3);
+            else if (started >= recount) measured = true;
+        }
+        private static bool Waits(int reason) { return reason == 8 || reason == 10 || ObservedService(reason); }
         private static readonly int[] pendingWaits = new int[256];
         private static bool ObservedService(int reason)
         { return reason == 5 || reason == 6 || ServiceComplaintSite.Applies(reason); }
@@ -87,14 +102,14 @@ namespace CivicPressure
         private static readonly Dictionary<int,ComplaintHotspot> hotspots=new Dictionary<int,ComplaintHotspot>();
         private static readonly Dictionary<int, RoadResidents[]> worst = new Dictionary<int, RoadResidents[]>();
         internal static string Error { get { return preserved == null ? "" : L.T("민원 저장 데이터 오류 · 원본 보존 중"); } }
-        internal static void Reset() { records.Clear(); CivicVisits.Reset(); CivicStanding.Reset(); worst.Clear();hotspots.Clear();homes.Clear();sites.Clear(); serviceSites.Clear(); serviceTotals.Clear(); serviceCensusReady = false; Array.Clear(localAffected,0,localAffected.Length); Array.Clear(localSevere,0,localSevere.Length); preserved = null; nextOddCheck = 0; }
+        internal static void Reset() { records.Clear(); lastTick = 0; CivicVisits.Reset(); CivicStanding.Reset(); worst.Clear();hotspots.Clear();homes.Clear();sites.Clear(); serviceSites.Clear(); serviceTotals.Clear(); serviceCensusReady = false; recount = 0; measured = false; Array.Clear(localAffected,0,localAffected.Length); Array.Clear(localSevere,0,localSevere.Length); preserved = preservedExcess = null; nextOddCheck = 0; }
         internal static void Load(byte[] bytes)
         {
             try
             {
                 foreach (ComplaintRecord c in ComplaintSave.Decode(bytes))
                 {
-                    c.RecheckingService = c.Open && ObservedService(c.Reason);
+                    c.RecheckingService = (c.Open || c.Since > 0) && Waits(c.Reason); // Also one still waiting to be filed.
                     records[c.Region * ComplaintRules.Slots + c.Reason] = c;
                 }
             }
@@ -103,11 +118,32 @@ namespace CivicPressure
         internal static byte[] Save()
         {
             if (preserved != null) return preserved;
-            ComplaintRecord[] copy = new ComplaintRecord[records.Count]; records.Values.CopyTo(copy, 0);
-            // Experimental complaint stays session-only, like the combat actors. No new save variant.
-            List<ComplaintRecord> saved=new List<ComplaintRecord>(copy);
-            saved.Remove(devExcess); copy=saved.ToArray();
-            return ComplaintSave.Encode(copy);
+            return Encode(false);
+        }
+        // Own key: the complaint format has no field for these, and older versions reject unknown variants.
+        internal const string ExcessKey = "CivicPressure.Excess";
+        internal static void LoadExcess(byte[] bytes)
+        {
+            try
+            {
+                ComplaintRecord[] saved = ComplaintSave.Decode(bytes);
+                foreach (ComplaintRecord c in saved)
+                    if (c.Reason != ComplaintRules.OddReason || c.Variant != 0) throw new System.IO.InvalidDataException("Invalid excessive-force request");
+                foreach (ComplaintRecord c in saved)
+                {
+                    int key = c.Region * ComplaintRules.Slots + c.Reason; ComplaintRecord existing;
+                    if (records.TryGetValue(key, out existing) && existing.Open) continue;
+                    c.Excess = true; records[key] = c;
+                }
+            }
+            catch (Exception e) { preservedExcess = bytes; Debug.LogError("[CivicPressure] Excessive-force request save preserved: " + e); }
+        }
+        internal static byte[] SaveExcess() { return preservedExcess ?? Encode(true); }
+        private static byte[] Encode(bool excess)
+        {
+            List<ComplaintRecord> saved = new List<ComplaintRecord>();
+            foreach (ComplaintRecord c in records.Values) if (c.Excess == excess) saved.Add(c);
+            return ComplaintSave.Encode(saved.ToArray());
         }
         internal static void Census(CityCensus census)
         {
@@ -138,9 +174,10 @@ namespace CivicPressure
             }
             foreach (RoadResidents road in census.Roads.Values)
             {
+                if (road.Affected == null) continue;
                 for (int reason = 0; reason < ComplaintRules.ReasonCount; reason++)
                 {
-                    if (reason==2 || reason==17 || ServiceComplaintSite.Applies(reason) || road.Affected[reason] == 0) continue;
+                    if (reason==1 || reason==2 || reason==17 || ServiceComplaintSite.Applies(reason) || road.Affected[reason] == 0) continue;
                     int key = road.Region * ComplaintRules.Slots + reason;
                     RoadResidents[] top;
                     if (!worst.TryGetValue(key, out top)) { top = new RoadResidents[3]; worst.Add(key, top); }
@@ -216,11 +253,38 @@ namespace CivicPressure
             position = Vector3.zero;
             return null;
         }
+        private static bool TryNoiseSite(int key, out ComplaintSite site, out Vector3 position)
+        {
+            position = Vector3.zero;
+            return sites.TryGetValue(key, out site) && site.Position(out position);
+        }
+
+        private static string NoiseLocation(CityView city, int region, ComplaintSite site, Vector3 position)
+        {
+            string text = L.T("소음 경고 건물") + " · " + CivicSimulation.BuildingName(site.Building);
+            byte district = Singleton<DistrictManager>.instance.GetDistrict(position);
+            if (district != region && city.Regions[district] != null && city.Regions[region] != null)
+                text += "\n" + city.Regions[district].Name + " · " + L.T("피해 주민 거주 지역") + " " + city.Regions[region].Name;
+            return text;
+        }
+
         internal static ComplaintMarker[] Markers(CityView city)
         {
             List<ComplaintMarker> list=new List<ComplaintMarker>();
             foreach(ComplaintRecord c in records.Values) {
                 if(!c.Open || c.Reason==ComplaintRules.OddReason) continue;
+                if (c.Reason == 1)
+                {
+                    int key = c.Region * ComplaintRules.Slots + c.Reason;
+                    ComplaintSite site;
+                    Vector3 position;
+                    RegionView area = city.Regions[c.Region];
+                    if (area != null && TryNoiseSite(key, out site, out position))
+                        list.Add(new ComplaintMarker { Key = key, Region = c.Region, Stamp = c.Since, Position = position,
+                            Text = NoiseLocation(city, c.Region, site, position),
+                            Severe = area.Severe[1] > 0, Priority = area.Affected[1] + .5 * area.Severe[1] });
+                    continue;
+                }
                 if (ServiceComplaintSite.Applies(c.Reason))
                 {
                     List<CityCensus.ServiceImpact> locations;
@@ -268,6 +332,16 @@ namespace CivicPressure
             }
             list.AddRange(offices);return list.ToArray();
         }
+        private static long lastTick;
+        private static bool Hiring(CityView city, int reason)
+        { return ComplaintRules.Labor(reason) && city.All != null && ComplaintGuide.Hiring(city.All.Seekers, city.All.Openings, reason != 9); }
+        private static bool LaborOpen(int region)
+        {
+            ComplaintRecord c;
+            for (int reason = 0; reason < ComplaintRules.ReasonCount; reason++)
+                if (ComplaintRules.Labor(reason) && records.TryGetValue(region * ComplaintRules.Slots + reason, out c) && c.Open) return true;
+            return false;
+        }
         internal static void Tick(CityView city, DateTime now)
         {
             if (preserved != null || city.All == null) return;
@@ -276,6 +350,7 @@ namespace CivicPressure
 #endif
             CivicRecords.Maintain(city); ComplaintRecurrence.Maintain(city);
             newsBudget = 3; groupedNews = 0;
+            long elapsed = lastTick > 0 ? now.Ticks - lastTick : 0; lastTick = now.Ticks;
             for (int region = 0; region < 256; region++)
             {
                 RegionView area = city.Regions[region];
@@ -285,7 +360,7 @@ namespace CivicPressure
                     ComplaintRecord c;
                     bool service = ServiceComplaintSite.Applies(reason);
                     ServiceTotals totals = new ServiceTotals();
-                    if (ObservedService(reason) && !serviceCensusReady) continue;
+                    if (Waits(reason) && !serviceCensusReady) continue;
                     if (service && area != null) serviceTotals.TryGetValue(key, out totals);
                     bool incident = totals.Incidents > 0;
                     bool problem = service ? incident || totals.Residents > 0 : Affected(area,region,reason) > 0;
@@ -298,6 +373,8 @@ namespace CivicPressure
                     bool wasPromised = c.Promised; long detected = c.Since;
                     int affected = Affected(area, region, reason), severe = Severe(area, region, reason);
                     int residents = Population(area, region, reason);
+                    // One job complaint per district: the sheet shows both seekers and vacancies. Older saves may still hold several until they close.
+                    if (!wasOpen && ComplaintRules.Labor(reason) && LaborOpen(region)) { affected = 0; severe = 0; }
                     bool rechecking = c.RecheckingService;
                     if (service)
                     {
@@ -310,12 +387,12 @@ namespace CivicPressure
                         }
                         affected = totals.Residents;
                         severe = 0;
-                        if (rechecking && !incident && affected == 0 && totals.Observing) continue;
+                        if (rechecking && !incident && affected == 0 && totals.Observing && Settling) continue;
                         c.RecheckingService = false;
                     }
                     else if (rechecking)
                     {
-                        if (affected == 0 && (pendingWaits[region] & (1 << reason)) != 0) continue;
+                        if (affected == 0 && (pendingWaits[region] & (1 << reason)) != 0 && Settling) continue;
                         c.RecheckingService = false;
                     }
                     problem = incident || affected > 0;
@@ -337,7 +414,7 @@ namespace CivicPressure
                         if(!wasOpen) { int penalty=ComplaintRecurrence.Opened(c,now.Ticks); if(area!=null && area.OfficeId!=0) CivicRecords.ChangeTrust(region,-penalty); }
                         // Trusted district offices get more response time (CivicStanding). Counted for the 7-day review.
                         if(!wasOpen && c.Open) { if(area!=null && area.OfficeId!=0) c.Deadline = now.Ticks + (long)((c.Deadline - now.Ticks) * StandingRules.DeadlineFactor(CivicRecords.Trust(region))); CivicStanding.Opened(); }
-                        if(wasOpen && !c.Open) CivicStanding.Resolved();
+                        if(wasOpen && !c.Open && area!=null) CivicStanding.Resolved();
                         if(wasOpen) {
                             RegionView historyArea=area;
                             if(area!=null && (Local(reason) || ServiceComplaintSite.Applies(reason))) {
@@ -347,7 +424,7 @@ namespace CivicPressure
                             ComplaintHistory.Resolved(region, reason, detected, now.Ticks, wasPromised, historyArea, city.CityHall);
                         }
                         if(wasOpen && area!=null && area.OfficeId!=0) CivicRecords.ChangeTrust(region,wasPromised ? 4 : 2);
-                        if (!ObservedService(reason) || !wasOpen) News(c, city, wasOpen ? (problem ? L.T("낮은 피해 비율이 3시간 유지되어 개선 확인 후 종결했습니다. 잔여 피해는 비율에 따라 행복도에 반영됩니다.") : L.T("민원이 해결되었습니다.")) : (ComplaintRecurrence.Badge(c).Length>0 ? L.T("동일 문제가 다시 접수되었습니다.")+ComplaintRecurrence.Badge(c)+L.T(". 대응 기한은 ") : visited ? L.T("주민이 행정청을 직접 방문해 민원을 접수했습니다. 대응 기한은 ") : L.T("민원이 접수되었습니다. 대응 기한은 ")) + ((c.Deadline-now.Ticks)/(double)GameClock.HourTicks).ToString("0.#") + L.T("게임 시간입니다."));
+                        if ((!ObservedService(reason) || !wasOpen) && area!=null) News(c, city, wasOpen ? (problem ? L.T("낮은 피해 비율이 3시간 유지되어 개선 확인 후 종결했습니다. 잔여 피해는 비율에 따라 행복도에 반영됩니다.") : L.T("민원이 해결되었습니다.")) : (ComplaintRecurrence.Badge(c).Length>0 ? L.T("동일 문제가 다시 접수되었습니다.")+ComplaintRecurrence.Badge(c)+L.T(". 대응 기한은 ") : visited ? L.T("주민이 행정청을 직접 방문해 민원을 접수했습니다. 대응 기한은 ") : L.T("민원이 접수되었습니다. 대응 기한은 ")) + ((c.Deadline-now.Ticks)/(double)GameClock.HourTicks).ToString("0.#") + L.T("게임 시간입니다."));
                     }
                     if (ObservedService(reason))
                     {
@@ -359,6 +436,7 @@ namespace CivicPressure
                             News(c, city, L.T("현장 상황이 심각해졌습니다."));
                         }
                     }
+                    if (wasOpen && c.Open && Hiring(city, reason)) ComplaintRules.Pause(c, elapsed, now.Ticks);
                     CivicRecords.Deadline(c,city,now.Ticks);
                     if (c.Open && c.ImprovingSince == 0 && !c.Warned && now.Ticks >= c.Deadline - GameClock.Hours(6))
                     { c.Warned = true; if (!ObservedService(reason)) News(c, city, L.T("민원 대응 기한이 임박했습니다.")); }
@@ -369,7 +447,6 @@ namespace CivicPressure
             CivicStanding.Tick(city, now);
             if (groupedNews > 0) CivicChirper.PostComplaint(L.T("그 밖에 ") + groupedNews + L.T("건의 민원 상태가 변경되었습니다. 도시 행정 민원 목록에서 확인하시기 바랍니다. #민원"), city, 0);
         }
-        private static ComplaintRecord devExcess;
         internal static void DevOverforce(CityView city,int region,DateTime now)
         {
             if(!Features.OddRequests || random.NextDouble()>=.05) return;
@@ -379,18 +456,18 @@ namespace CivicPressure
             if(region<0 || region>=city.Regions.Length || city.Regions[region]==null || city.Regions[region].Housed<=0) return;
             int key=region*ComplaintRules.Slots+ComplaintRules.OddReason; ComplaintRecord existing;
             if(records.TryGetValue(key,out existing) && existing.Open) return;
-            devExcess=new ComplaintRecord { Region=region,Reason=ComplaintRules.OddReason,Open=true,Since=now.Ticks,Deadline=now.Ticks+GameClock.Hours(72) };
-            records[key]=devExcess;
-            News(devExcess,city,OddText(devExcess));
+            ComplaintRecord c=new ComplaintRecord { Excess=true,Region=region,Reason=ComplaintRules.OddReason,Open=true,Since=now.Ticks,Deadline=now.Ticks+GameClock.Hours(72) };
+            records[key]=c;
+            News(c,city,OddText(c));
         }
         private static string OddText(ComplaintRecord c)
         {
-            if(c==devExcess) return L.T("폭동 진압 과정에서 과도한 물리력이 사용됐습니다. 조사해 주세요.");
+            if(c.Excess) return L.T("폭동 진압 과정에서 과도한 물리력이 사용됐습니다. 조사해 주세요.");
             return ComplaintRules.OddRequests[c.Variant];
         }
         private static string OddAnswer(ComplaintRecord c)
         {
-            if(c==devExcess) return L.T("진압 과정에 대한 민원을 접수했으며, 현장 대응 경위를 검토하겠습니다.");
+            if(c.Excess) return L.T("진압 과정에 대한 민원을 접수했으며, 현장 대응 경위를 검토하겠습니다.");
             return ComplaintRules.OddAnswers[c.Variant];
         }
         private static void TickOdd(CityView city, DateTime now)
@@ -434,6 +511,13 @@ namespace CivicPressure
             ComplaintRecord c;
             return records.TryGetValue(region * ComplaintRules.Slots + reason, out c) && c.Open;
         }
+        // A district number released: its complaints go with it, and neither count as solved nor pass to the next district.
+        internal static void Dropped(int region)
+        {
+            if (preserved != null || region <= 0 || region >= 256) return;
+            for (int reason = 0; reason < ComplaintRules.Slots; reason++)
+            { int key = region * ComplaintRules.Slots + reason; records.Remove(key); CivicVisits.Cancel(key); }
+        }
         internal static bool Ready(int origin, long now)
         {
             foreach (ComplaintRecord c in records.Values)
@@ -442,7 +526,7 @@ namespace CivicPressure
         }
         internal static bool RecheckingNotice(RallyNotice notice)
         {
-            if (notice == null || !ObservedService(notice.Reason)) return false;
+            if (notice == null || !Waits(notice.Reason)) return false;
             foreach (ComplaintRecord c in records.Values)
                 if (c.RecheckingService && c.Open && c.Reason == notice.Reason && c.Since == notice.Since &&
                     (notice.Origin < 0 || c.Region == notice.Origin)) return true;
@@ -461,24 +545,18 @@ namespace CivicPressure
                 ServiceComplaintSite site = FirstLiveServiceSite(selected.Region * ComplaintRules.Slots + selected.Reason, false, out position);
                 if (site != null) road = CivicSimulation.BuildingName(site.Building);
             }
+            if (selected.Reason == 1)
+            {
+                ComplaintSite site;
+                Vector3 position;
+                if (TryNoiseSite(selected.Region * ComplaintRules.Slots + selected.Reason, out site, out position))
+                    road = CivicSimulation.BuildingName(site.Building);
+            }
             if (worst.TryGetValue(selected.Region * ComplaintRules.Slots + selected.Reason, out top) && LiveRoad(top[0])) road = Singleton<NetManager>.instance.GetSegmentName(top[0].Road);
             ComplaintHotspot location;
             if(Local(selected.Reason) && hotspots.TryGetValue(selected.Region*ComplaintRules.Slots+selected.Reason,out location) && location.Live())road=location.Label();
             return new RallyNotice { Origin = origin, Reason = selected.Reason, Since = selected.Since, Due = (now.Ticks + GameClock.Hours(CivicRecords.Patience(origin))),
                 Area = origin < 0 ? city.CityName : city.Regions[origin].Name, Road = string.IsNullOrEmpty(road) ? L.T("이름 없는 도로") : road };
-        }
-        internal static bool OfficeExpired(int origin, long now)
-        {
-            bool any = false;
-            foreach (ComplaintRecord c in records.Values)
-                if (c.Reason != ComplaintRules.OddReason && (origin < 0 || c.Region == origin) && c.Open)
-                {
-                    any = true;
-                    if (c.RecheckingService) continue;
-                    if (c.OfficeUntil == 0) c.OfficeUntil = now + GameClock.Hours(Difficulty.OfficeHours * (ComplaintRules.Labor(c.Reason) ? 3 : 1));
-                    if (now >= c.OfficeUntil) return true;
-                }
-            return !any;
         }
         internal static void End(int origin, long now)
         {
@@ -591,7 +669,16 @@ namespace CivicPressure
                 }
                 else if(!Local(c.Reason)) {
                     v.HasRoad=false;v.LocationLabel=L.T("문제 장소 보기");
-                    if(c.Reason>=19 && c.Reason<=24) {
+                    if (c.Reason == 1)
+                    {
+                        ComplaintSite site;
+                        Vector3 position;
+                        v.HasRoad = TryNoiseSite(pair.Key, out site, out position);
+                        v.Site = v.HasRoad ? site : null;
+                        v.Position = position;
+                        v.Road = v.HasRoad ? NoiseLocation(city, c.Region, site, position) : L.T("최근 집계에서 유효한 현장을 찾지 못했습니다.");
+                    }
+                    else if(c.Reason>=19 && c.Reason<=24) {
                         ComplaintSite site;Vector3 sitePosition;
                         if(sites.TryGetValue(pair.Key,out site) && site.Position(out sitePosition)) {
                             v.Site=site;v.HasRoad=true;v.Position=sitePosition;
@@ -612,8 +699,13 @@ namespace CivicPressure
                 if (c.Reason == 5 || c.Reason == 6)
                     v.Detail += "\n" + L.T("범죄·치료 대기는 같은 대상에서 3게임 시간 지속 관찰 후 집계합니다. 치료 중인 시민은 제외하며, 도시를 불러오면 관찰을 다시 시작합니다.");
                 if (c.Reason == 4 || c.Reason == 5)
-                    v.Detail += L.T("\n건물 상태 판정: 불량 방향 60%부터 경고, 80%부터 심각입니다. 실제 화재는 항상 심각입니다.");
-                if (c.Reason == 10) v.Detail += "\n" + L.T("해금된 교육단계의 학교 미배정이 3게임 시간 지속 · 기존 주민 학력은 제외");
+                    v.Detail += L.T("\n건물 상태 판정: 불량 방향 60%부터 경고, 80%부터 심각입니다.");
+                if (c.Reason == 10) { v.Schools = ComplaintGuide.Schools(area.Schools); v.Detail += ComplaintGuide.SchoolDetail(area.Schools) + "\n" + L.T("해금된 교육단계의 학교 미배정이 3게임 시간 지속 · 기존 주민 학력은 제외"); }
+                if (ComplaintRules.Labor(c.Reason) && city.All != null)
+                {
+                    v.Seekers = city.All.Seekers; v.Openings = city.All.Openings; v.JobAdvice = ComplaintGuide.JobAdvice(city.All.Seekers, city.All.Openings, c.Reason != 9);
+                    v.Detail += ComplaintGuide.JobDetail(city.All.Seekers, city.All.Openings);
+                }
                 if (c.LaborExtended) v.Detail += L.T("\n고용 피해율 20% 감소 확인 · 추가 대응 시간 지급 완료");
                 if (!ServiceComplaintSite.Applies(c.Reason)) { v.Rate = rate / 100; v.OpenRate = ComplaintRules.OpenRatio(c.Reason); v.CloseRate = ComplaintRules.CloseRatio(c.Reason); }
                 if (!ServiceComplaintSite.Applies(c.Reason)) v.Road += "\n\n" + (Local(c.Reason) ? L.T("현장 관할 기준 환산 피해 ") : L.T("구 전체 환산 피해 ")) + rate.ToString("0.###") + L.T("% · 접수 > ") +
@@ -626,6 +718,7 @@ namespace CivicPressure
                     v.Stage += L.T(" · 개선 확인 중 (3시간 유지 후 종결)");
                 }
                 else if (now.Ticks >= c.Deadline) v.Stage += L.T(" · 대응 기한 초과");
+                else if (Hiring(city, c.Reason)) v.Stage += L.T(" · 채용 진행 중, 기한 정지");
                 else if (c.Promised) v.Stage += L.T(" · 개선 약속 이행 중");
                 string previousImpact = ComplaintHistory.PreviousImpact(c, Affected(area,c.Region,c.Reason));
                 if (previousImpact.Length > 0) v.Detail += "\n" + previousImpact;

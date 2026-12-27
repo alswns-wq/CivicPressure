@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using ColossalFramework;
 
 namespace CivicPressure
@@ -16,6 +17,7 @@ namespace CivicPressure
         {
             internal byte District;
             internal int Harms, Severe, Needs, Pending;
+            internal ComplaintSite Noise;
             internal ServiceComplaintSite Deathcare, Fire, FireCoverage, MedicalCoverage, PoliceCoverage;
         }
         internal sealed class ServiceImpact
@@ -24,6 +26,9 @@ namespace CivicPressure
             internal int Residents;
             internal int ResidenceDistrict = -1;
         }
+        // One census runs at a time, so this 3 MB table is reused instead of thrown away every ten seconds.
+        private static Sample[] table;
+        internal long Started;
         private readonly Sample[] samples;
         internal readonly int[] Residents = new int[256], Buildings = new int[256], Abandoned = new int[256], Warning = new int[256], Major = new int[256];
         internal readonly int[][] Affected = new int[256][], Severe = new int[256][];
@@ -31,6 +36,11 @@ namespace CivicPressure
         internal readonly int[] PendingByDistrict = new int[256];
         internal readonly int[] Housed = new int[256];
         internal int Unlocated;
+        // Unassigned students by missing level: elementary, high school, university, teens who never finished elementary.
+        internal readonly int[,] Schools = new int[256, 3];
+        internal readonly int[] UnlocatedSchools = new int[3];
+        // Everyone looking for work and every vacancy in the city, by schooling (0 none .. 3 university).
+        internal readonly int[] Seekers = new int[4], Openings = new int[4];
         internal readonly int[] UnlocatedAffected = new int[26], UnlocatedSevere = new int[26];
         internal readonly Dictionary<int, RoadResidents> Roads = new Dictionary<int, RoadResidents>();
         internal readonly HotspotCensus Hotspots=new HotspotCensus();
@@ -77,6 +87,7 @@ namespace CivicPressure
             sample.Harms |= source.Harms;
             sample.Severe |= source.Severe;
             sample.Pending |= source.Pending;
+            if (sample.Noise == null) sample.Noise = source.Noise;
             sample.Deathcare = Prefer(sample.Deathcare, source.Deathcare);
             sample.Fire = Prefer(sample.Fire, source.Fire);
         }
@@ -105,9 +116,10 @@ namespace CivicPressure
 
         internal CityCensus(int capacity)
         {
-            samples = new Sample[capacity];
+            if (table == null || table.Length != capacity) table = new Sample[capacity];
+            samples = table;
             UnlockManager unlocks = Singleton<UnlockManager>.instance;
-            amenities = new AmenityCoverage();
+            amenities = new AmenityCoverage(unlocks.Unlocked(ItemClass.Service.PublicTransport), unlocks.Unlocked(ItemClass.Service.Beautification));
             if (unlocks.Unlocked(ItemClass.Service.Education))
                 for (uint p = 0; p < PrefabCollection<BuildingInfo>.LoadedCount(); p++) {
                     BuildingInfo info = PrefabCollection<BuildingInfo>.GetLoaded(p);
@@ -130,16 +142,19 @@ namespace CivicPressure
                 for (; buildingCursor < end; buildingCursor++)
                 {
                     if((buildingCursor&63)==0 && System.Diagnostics.Stopwatch.GetTimestamp()>=budgetEnd) break;
-                    Building b = buildings[buildingCursor];
-                    if (!CivicSimulation.Live(b))
+                    // Most slots are empty: look at the flags before copying the whole record.
+                    if (!CivicSimulation.Live(buildings[buildingCursor].m_flags))
                     {
+                        samples[buildingCursor] = new Sample();
                         CrimeWait.Forget((uint)buildingCursor);
                         DeathcareWait.Forget((uint)buildingCursor);
                         FireWait.Forget((uint)buildingCursor);
                         continue;
                     }
+                    Building b = buildings[buildingCursor];
                     byte district = Singleton<DistrictManager>.instance.GetDistrict(b.m_position);
                     Sample sample = Read((ushort)buildingCursor, b); sample.District = district;
+                    if (Suitable(b)) AddOpenings((ushort)buildingCursor, ref b, Openings);
                     RememberService(-1, 13, sample.Deathcare);
                     RememberService(-1, 14, sample.Fire);
                     if (b.Info != null && b.Info.m_class.m_service == ItemClass.Service.Residential)
@@ -178,8 +193,8 @@ namespace CivicPressure
             for (; citizenCursor < last; citizenCursor++)
             {
                 if((citizenCursor&63)==0 && System.Diagnostics.Stopwatch.GetTimestamp()>=budgetEnd) break;
+                if ((citizens[citizenCursor].m_flags & Citizen.Flags.Created) == 0) { ForgetCitizen((uint)citizenCursor); continue; }
                 Citizen c = citizens[citizenCursor];
-                if ((c.m_flags & Citizen.Flags.Created) == 0) { ForgetCitizen((uint)citizenCursor); continue; }
                 Created++;
                 if ((c.m_flags & (Citizen.Flags.Dead | Citizen.Flags.Tourist | Citizen.Flags.DummyTraffic | Citizen.Flags.MovingIn)) != 0) { ForgetCitizen((uint)citizenCursor); continue; }
                 ushort home = c.m_homeBuilding;
@@ -193,16 +208,20 @@ namespace CivicPressure
                 if (housing) Housed[district]++;
                 bool placement = c.m_workBuilding != 0 && c.m_workBuilding < buildings.Length && Suitable(buildings[c.m_workBuilding]);
                 int needs = ComplaintMapping.EssentialHarms(c, housing, placement);
+                if (hasHome && ComplaintMapping.Seeking(c)) Seekers[(int)c.EducationLevel]++;
                 long observedAt = Singleton<SimulationManager>.instance.m_currentGameTime.Ticks;
-                Citizen.AgeGroup schoolAge = Citizen.GetAgeGroup(c.Age);
-                int schoolLevel = schoolAge == Citizen.AgeGroup.Child ? 0 : schoolAge == Citizen.AgeGroup.Teen ? 1 : c.Education2 ? 2 : c.Education1 ? 1 : 0;
+                int schoolLevel = ComplaintMapping.SchoolGap(c);
                 bool assignedSchool = placement && buildings[c.m_workBuilding].Info != null &&
                     buildings[c.m_workBuilding].Info.m_class != null &&
-                    buildings[c.m_workBuilding].Info.m_class.m_service == ItemClass.Service.Education;
+                    ComplaintMapping.IsSchool(buildings[c.m_workBuilding].Info.m_class.m_service);
                 bool schoolNeeded = (ComplaintMapping.EssentialHarms(c, housing, assignedSchool) & (1 << 10)) != 0;
                 needs &= ~((1 << 8) | (1 << 10));
-                if (EducationWait.Observe((uint)citizenCursor, (uint)(schoolLevel + 1), schoolNeeded && schoolUnlocked[schoolLevel], observedAt)) needs |= 1 << 10;
+                // Not long enough yet: not harm, but not solved either (the waits start over after loading).
+                schoolNeeded &= schoolUnlocked[schoolLevel];
+                if (EducationWait.Observe((uint)citizenCursor, (uint)(schoolLevel + 1), schoolNeeded, observedAt)) needs |= 1 << 10;
+                else if (schoolNeeded) sample.Pending |= 1 << 10;
                 if (HousingWait.Observe((uint)citizenCursor, 1, !housing, observedAt)) needs |= 1 << 8;
+                else if (!housing) sample.Pending |= 1 << 8;
                 sample.Harms |= needs;
                 if ((needs & (1 << 8)) != 0) sample.Severe |= 1 << 8;
                 Merge(ref sample, c.m_workBuilding, buildings);
@@ -239,6 +258,7 @@ namespace CivicPressure
                 if((sample.Harms&(1<<2))!=0) { int owner=Hotspots.Traffic(district,home,c.m_workBuilding,c.CurrentLocation==Citizen.Location.Visit ? c.m_visitBuilding : (ushort)0,buildings); Remember(owner,2,(uint)citizenCursor,home,buildings); }
                 if (district < 0) {
                     Unlocated++;
+                    if ((sample.Harms & (1 << 10)) != 0) UnlocatedSchools[schoolLevel]++;
                     for (int reason = 0; reason < Happiness.Weights.Length; reason++) {
                         if ((sample.Harms & (1 << reason)) != 0) UnlocatedAffected[reason]++;
                         if ((sample.Severe & (1 << reason)) != 0) UnlocatedSevere[reason]++;
@@ -246,6 +266,10 @@ namespace CivicPressure
                     continue;
                 }
                 Residents[district]++;
+                if ((sample.Harms & (1 << 10)) != 0) Schools[district, schoolLevel]++;
+                int noiseKey = district * ComplaintRules.Slots + 1;
+                if (sample.Noise != null && !Sites.ContainsKey(noiseKey) && sample.Noise.Matches(buildings[sample.Noise.Building]))
+                    Sites.Add(noiseKey, sample.Noise);
                 RoadResidents roadSample = null;
                 ushort access = hasHome ? buildings[home].m_accessSegment : (ushort)0;
                 NetSegment[] segments = Singleton<NetManager>.instance.m_segments.m_buffer;
@@ -256,6 +280,8 @@ namespace CivicPressure
                     { roadSample = new RoadResidents { Road = access, Region = (byte)district, BuildIndex = segments[access].m_buildIndex }; Roads.Add(key, roadSample); }
                     roadSample.Residents++;
                 }
+                if ((sample.Harms | sample.Severe) == 0) continue;
+                if (roadSample != null) roadSample.Count();
                 for (int reason = 0; reason < Happiness.Weights.Length; reason++)
                 {
                     if ((sample.Harms & (1 << reason)) != 0) {
@@ -286,6 +312,36 @@ namespace CivicPressure
                 (b.m_flags & (Building.Flags.Abandoned | Building.Flags.Collapsed | Building.Flags.Demolishing)) == 0;
         }
 
+        private static readonly Dictionary<Type, FieldInfo[]> workplaceFields = new Dictionary<Type, FieldInfo[]>();
+        // A workplace keeps the unfilled share of its jobs in percent, already counting better-educated staff in simpler jobs.
+        private static void AddOpenings(ushort id, ref Building b, int[] total)
+        {
+            if ((b.m_educated0Unemployed | b.m_educated1Unemployed | b.m_educated2Unemployed | b.m_educated3Unemployed) == 0 || b.Info == null) return;
+            int a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+            PrivateBuildingAI zoned = b.Info.m_buildingAI as PrivateBuildingAI;
+            if (zoned != null)
+            {
+                zoned.CalculateWorkplaceCount((ItemClass.Level)b.m_level, new ColossalFramework.Math.Randomizer((int)id), b.Width, b.Length, out a0, out a1, out a2, out a3);
+                zoned.AdjustWorkplaceCount(id, ref b, ref a0, ref a1, ref a2, ref a3);
+            }
+            else if (b.Info.m_buildingAI != null)
+            {
+                Type type = b.Info.m_buildingAI.GetType();
+                FieldInfo[] fields;
+                if (!workplaceFields.TryGetValue(type, out fields))
+                {
+                    fields = new FieldInfo[4];
+                    for (int i = 0; i < 4; i++) { fields[i] = type.GetField("m_workPlaceCount" + i); if (fields[i] == null || fields[i].FieldType != typeof(int)) { fields = null; break; } }
+                    workplaceFields.Add(type, fields);
+                }
+                if (fields == null) return;
+                a0 = (int)fields[0].GetValue(b.Info.m_buildingAI); a1 = (int)fields[1].GetValue(b.Info.m_buildingAI);
+                a2 = (int)fields[2].GetValue(b.Info.m_buildingAI); a3 = (int)fields[3].GetValue(b.Info.m_buildingAI);
+            }
+            total[0] += ComplaintGuide.Unfilled(a0, b.m_educated0Unemployed); total[1] += ComplaintGuide.Unfilled(a1, b.m_educated1Unemployed);
+            total[2] += ComplaintGuide.Unfilled(a2, b.m_educated2Unemployed); total[3] += ComplaintGuide.Unfilled(a3, b.m_educated3Unemployed);
+        }
+
         private static Sample Read(ushort id, Building b)
         {
             int mask = ComplaintMapping.Harms(b.m_problems);
@@ -294,6 +350,8 @@ namespace CivicPressure
             const int independent = (1 << 4) | (1 << 5) | (1 << 13);
             mask &= ~independent; severe &= ~independent;
             Sample result = new Sample { Harms = mask, Severe = severe };
+            if ((mask & (1 << 1)) != 0)
+                result.Noise = new ComplaintSite { Building = id, BuildIndex = b.m_buildIndex, Reason = 1 };
             long now = Singleton<SimulationManager>.instance.m_currentGameTime.Ticks;
             bool awaitingCollection = AwaitingCollection(b);
             long deathWait = DeathcareWait.ObserveDuration(id, b.m_buildIndex, awaitingCollection, now);
@@ -342,17 +400,22 @@ namespace CivicPressure
         {
             if (!Suitable(building) || building.Info == null || building.Info.m_class == null ||
                 building.Info.m_class.m_service != ItemClass.Service.Residential) return false;
-            UnlockManager unlocks = Singleton<UnlockManager>.instance;
-            if (cause == ServiceComplaintCause.FireCoverage)
-                return unlocks.Unlocked(ItemClass.Service.FireDepartment) &&
-                    Singleton<CoverageManager>.instance.FindFireCoverage(building.CalculateAccessPosition(0f, 0f)) == 0;
-            bool medical = cause == ServiceComplaintCause.MedicalCoverage;
-            if (!unlocks.Unlocked(medical ? ItemClass.Service.HealthCare : ItemClass.Service.PoliceDepartment)) return false;
+            ItemClass.Service service;
+            ImmaterialResourceManager.Resource resource = CoverageResource(cause, out service);
+            if (!Singleton<UnlockManager>.instance.Unlocked(service)) return false;
             int value;
-            Singleton<ImmaterialResourceManager>.instance.CheckLocalResource(medical ?
-                ImmaterialResourceManager.Resource.HealthCare : ImmaterialResourceManager.Resource.PoliceDepartment,
-                building.m_position, out value);
+            Singleton<ImmaterialResourceManager>.instance.CheckLocalResource(resource, building.m_position, out value);
             return value == 0;
+        }
+
+        // CoverageManager.FindFireCoverage is not usable here: the game refreshes it only while the fire info view is open.
+        internal static ImmaterialResourceManager.Resource CoverageResource(ServiceComplaintCause cause, out ItemClass.Service service)
+        {
+            if (cause == ServiceComplaintCause.FireCoverage)
+            { service = ItemClass.Service.FireDepartment; return ImmaterialResourceManager.Resource.FireDepartment; }
+            if (cause == ServiceComplaintCause.MedicalCoverage)
+            { service = ItemClass.Service.HealthCare; return ImmaterialResourceManager.Resource.HealthCare; }
+            service = ItemClass.Service.PoliceDepartment; return ImmaterialResourceManager.Resource.PoliceDepartment;
         }
 
         private static ServiceComplaintSite ServiceSite(ushort id, Building b, ServiceComplaintCause cause, int severity, long elapsed)
@@ -431,17 +494,37 @@ namespace CivicPressure
             if ((flags & CitizenInstance.Flags.BoredOfWaiting) != 0 || wait >= 192) return 2;
             return wait >= 64 ? 1 : 0;
         }
+        // The school level the citizen should attend: 0 elementary, 1 high school, 2 university.
+        internal static int SchoolGap(Citizen c)
+        {
+            Citizen.AgeGroup age = Citizen.GetAgeGroup(c.Age);
+            if (age == Citizen.AgeGroup.Child) return 0;
+            if (age == Citizen.AgeGroup.Teen) return 1;
+            return c.Education2 ? 2 : c.Education1 ? 1 : 0;
+        }
+        // Campus buildings (trade school, liberal arts, university) use their own service.
+        internal static bool IsSchool(ItemClass.Service service)
+        { return service == ItemClass.Service.Education || service == ItemClass.Service.PlayerEducation; }
+        // The game adds one step to this counter each time it finds the resident without work, so 1 or 2 is only a change of jobs.
+        internal const int LongUnemployed = 3;
+        internal static bool Seeking(Citizen citizen)
+        {
+            if (citizen.Unemployed == 0 || (citizen.m_flags & Citizen.Flags.Student) != 0) return false;
+            Citizen.AgeGroup age = Citizen.GetAgeGroup(citizen.Age);
+            return age == Citizen.AgeGroup.Young || age == Citizen.AgeGroup.Adult;
+        }
         internal static int EssentialHarms(Citizen citizen, bool housing, bool placement)
         {
             if ((citizen.m_flags & (Citizen.Flags.Dead | Citizen.Flags.Tourist | Citizen.Flags.DummyTraffic | Citizen.Flags.MovingIn)) != 0) return 0;
             int mask = housing ? 0 : 1 << 8;
             Citizen.AgeGroup age = Citizen.GetAgeGroup(citizen.Age);
             bool student = (citizen.m_flags & Citizen.Flags.Student) != 0;
-            bool schoolRequired = (age == Citizen.AgeGroup.Child && !citizen.Education1) ||
-                (age == Citizen.AgeGroup.Teen && !citizen.Education2) || student;
+            // The game never sends a teen who missed elementary school to any school, so no building can help them.
+            bool schoolRequired = age == Citizen.AgeGroup.Teen ? citizen.Education1 && (student || !citizen.Education2) :
+                student || (age == Citizen.AgeGroup.Child && !citizen.Education1);
             if (schoolRequired && (!student || !placement)) mask |= 1 << 10;
             // Match Citizen's native unemployment statistics, not building readiness or RCI demand.
-            if (!student && (age == Citizen.AgeGroup.Young || age == Citizen.AgeGroup.Adult) && citizen.Unemployed != 0) mask |= 1 << 9;
+            if (Seeking(citizen) && citizen.Unemployed >= LongUnemployed) mask |= 1 << 9;
             return mask;
         }
         internal static int HealthSeverity(Citizen citizen, int severeHarms)

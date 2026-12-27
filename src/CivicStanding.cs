@@ -51,7 +51,7 @@ namespace CivicPressure
         internal static void Reset()
         {
             period = new ReviewPeriod(); reviews = new List<Review>(); oppositions = new List<Opposition>(); suggestions = new List<Suggestion>();
-            preserved = null; known.Clear(); knownAreas.Clear(); knownRoads.Clear(); baselined = false; roadsBaselined = false; scanTick = 0; nextSample = 0; nextSuggestion = 0;
+            preserved = null; known.Clear(); knownSpots.Clear(); knownAreas.Clear(); knownRoads.Clear(); baselined = false; roadsBaselined = false; scanTick = 0; nextSample = 0; nextSuggestion = 0;
             UnseenGrade = "";
         }
 
@@ -81,6 +81,15 @@ namespace CivicPressure
         internal static void Opened() { if (preserved == null) period.Opened++; }
         internal static void Resolved() { if (preserved == null) period.Resolved++; }
         internal static void Missed() { if (preserved == null) period.Missed++; }
+        // A district number released: whatever takes the number next inherits no opposition and no suggestion. Both
+        // are otherwise pruned only from the published snapshot, which never sees a number erased and redrawn between
+        // two publishes.
+        internal static void Dropped(int region)
+        {
+            if (preserved != null || region <= 0 || region >= 256) return;
+            for (int i = oppositions.Count - 1; i >= 0; i--) if (oppositions[i].Region == region) oppositions.RemoveAt(i);
+            for (int i = suggestions.Count - 1; i >= 0; i--) if (suggestions[i].Region == region) suggestions.RemoveAt(i);
+        }
         internal static void Incident(bool riot) { if (preserved == null) { if (riot) period.Riots++; else period.Protests++; } }
 
         // ---- Trust and opposition effects on district happiness (CivicSimulation.Publish) ----
@@ -180,13 +189,13 @@ namespace CivicPressure
             if (bestRoad != 0)
             {
                 Vector3 spot = roadSegments[bestRoad].m_middlePosition;
-                int roadRegion = Singleton<DistrictManager>.instance.GetDistrict(spot);
-                if (roadRegion >= city.Regions.Length || city.Regions[roadRegion] == null) roadRegion = 0;
+                HomesNear(buildings, spot, StandingRules.Radius((int)LoudNet(roadSegments[bestRoad].Info)));
+                int roadRegion = AffectedRegion(city, Singleton<DistrictManager>.instance.GetDistrict(spot));
                 Opposition road = new Opposition { Building = bestRoad, BuildIndex = roadSegments[bestRoad].m_buildIndex, Road = true, Kind = (int)LoudNet(roadSegments[bestRoad].Info), Region = roadRegion,
                     Homes = Math.Max(bestHomes, StandingRules.RoadHomes), State = (int)OppositionState.Open, Started = now,
                     Deadline = now + GameClock.Hours(StandingRules.OppositionHours), X = spot.x, Z = spot.z };
                 oppositions.Add(road);
-                knownRoads[bestRoad] = roadSegments[bestRoad].m_buildIndex;
+                knownRoads[roadSegments[bestRoad].m_buildIndex] = true;
                 DevStatus = "시설 반대 발생: 구간 #" + bestRoad + " (" + KindName(road.Kind) + ", 반경 250m 주택 " + bestHomes + "채 · 소음 도로 " + loudRoads + "구간, 철도 " + loudRails + "구간 소음값 " + railNoise + ")";
                 CivicChirper.PostComplaint(Area(city, roadRegion) + " · " + KindName(road.Kind) + (road.Kind == (int)FacilityKind.Railway
                     ? L.T(" · 인근 주민들이 열차 소음을 걱정하며 공사에 반대 의견을 제출했습니다. 행정청이 주민 설명회와 보상 여부를 검토합니다. #시설반대")
@@ -195,6 +204,7 @@ namespace CivicPressure
             }
             if (bestPark != 0)
             {
+                HomesNearArea(districts, buildings, bestPark, StandingRules.Radius((int)FacilityKind.Airport));
                 AddArea(city, districts, bestPark, Math.Max(bestHomes, StandingRules.OppositionHomes), now);
                 knownAreas[bestPark] = true;
                 Vector3 spot = districts.m_parks.m_buffer[bestPark].m_nameLocation;
@@ -215,7 +225,7 @@ namespace CivicPressure
 
         private static void Sample(CityView city, long now)
         {
-            if (now < nextSample && nextSample - now <= GameClock.HourTicks) return;
+            if (CivicComplaints.Settling || now < nextSample && nextSample - now <= GameClock.HourTicks) return;
             nextSample = now + GameClock.HourTicks;
             if (double.IsNaN(city.CityScore)) return;
             int offices = 0; double trust = 0;
@@ -290,8 +300,10 @@ namespace CivicPressure
                 if (Classify(b.Info) == FacilityKind.None) continue;
                 ushort id = (ushort)i;
                 uint index;
-                if (known.TryGetValue(id, out index) && index == b.m_buildIndex) continue;
-                known[id] = b.m_buildIndex;
+                Vector3 spot;
+                // The relocate tool keeps the id and the build index, so the place is part of the identity.
+                if (known.TryGetValue(id, out index) && index == b.m_buildIndex && knownSpots.TryGetValue(id, out spot) && !Elsewhere(spot, b.m_position)) continue;
+                known[id] = b.m_buildIndex; knownSpots[id] = b.m_position;
                 if (baselined) fresh.Add(id);
             }
             MarkRunways(districts, airportInUse);
@@ -317,7 +329,7 @@ namespace CivicPressure
             {
                 Building b = buildings[id];
                 bool tracked = false;
-                foreach (Opposition known2 in oppositions) if (known2.Building == id && known2.BuildIndex == b.m_buildIndex) tracked = true;
+                foreach (Opposition known2 in oppositions) if (!known2.Road && known2.Park == 0 && known2.Building == id && known2.BuildIndex == b.m_buildIndex && (Pending(known2) || !Moved(known2, b))) tracked = true;
                 if (tracked || oppositions.Count >= 32) continue;
                 int kindId = (int)Classify(b.Info);
                 // Airport buildings inside an airport area are covered by the area's own opposition.
@@ -326,8 +338,7 @@ namespace CivicPressure
                 if (!StandingRules.Included(kindId, Difficulty.Level)) continue;
                 int homes = HomesNear(buildings, b.m_position, StandingRules.Radius(kindId));
                 if (!StandingRules.Opposes(kindId, homes)) continue;
-                int region = Singleton<DistrictManager>.instance.GetDistrict(b.m_position);
-                if (region >= city.Regions.Length || city.Regions[region] == null) region = 0;
+                int region = AffectedRegion(city, Singleton<DistrictManager>.instance.GetDistrict(b.m_position));
                 Opposition o = new Opposition { Building = id, BuildIndex = b.m_buildIndex, Kind = (int)Classify(b.Info), Region = region, Homes = homes,
                     State = (int)OppositionState.Open, Started = now, Deadline = now + GameClock.Hours(StandingRules.OppositionHours), X = b.m_position.x, Z = b.m_position.z };
                 oppositions.Add(o);
@@ -338,7 +349,9 @@ namespace CivicPressure
         }
 
         private static readonly Dictionary<byte, bool> knownAreas = new Dictionary<byte, bool>();
-        private static readonly Dictionary<ushort, uint> knownRoads = new Dictionary<ushort, uint>();
+        private static readonly Dictionary<ushort, Vector3> knownSpots = new Dictionary<ushort, Vector3>();
+        // By build index: splitting a road for a junction gives its pieces new ids but keeps the index.
+        private static Dictionary<uint, bool> knownRoads = new Dictionary<uint, bool>(), spareRoads = new Dictionary<uint, bool>();
 
         // Loud roads: highways and anything else whose noise is well above an ordinary street (RoadBaseAI.m_noiseAccumulation).
         // Tunnels are underground, pedestrian streets are quiet, so both are left out.
@@ -389,16 +402,19 @@ namespace CivicPressure
         {
             NetSegment[] segments = Singleton<NetManager>.instance.m_segments.m_buffer;
             List<ushort> fresh = new List<ushort>();
+            Dictionary<uint, bool> loud = spareRoads; loud.Clear();
             for (int i = 1; i < segments.Length; i++)
             {
                 // Untouchable segments belong to a building (station platforms and their approach tracks), not to new works.
                 if ((segments[i].m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted | NetSegment.Flags.Untouchable)) != NetSegment.Flags.Created || LoudNet(segments[i].Info) == FacilityKind.None) continue;
                 ushort id = (ushort)i;
-                uint index;
-                if (knownRoads.TryGetValue(id, out index) && index == segments[i].m_buildIndex) continue;
-                knownRoads[id] = segments[i].m_buildIndex;
-                if (roadsBaselined) fresh.Add(id);
+                uint index = segments[i].m_buildIndex;
+                bool known = knownRoads.ContainsKey(index) || loud.ContainsKey(index);
+                loud[index] = true;
+                if (!known && roadsBaselined) fresh.Add(id);
             }
+            // A road that is no longer loud is forgotten: turning it back into a highway meets opposition like a new one.
+            spareRoads = knownRoads; knownRoads = loud;
             // Roads already there when the city loads are accepted, like existing facilities.
             roadsBaselined = true;
             if (!Features.Opposition || fresh.Count == 0) return;
@@ -411,8 +427,7 @@ namespace CivicPressure
                 if (kind == FacilityKind.None || RoadTracked(spot, made, kind, now)) continue;
                 int homes = HomesNear(buildings, spot, StandingRules.Radius((int)kind));
                 if (!StandingRules.Opposes((int)kind, homes)) continue;
-                int region = Singleton<DistrictManager>.instance.GetDistrict(spot);
-                if (region >= city.Regions.Length || city.Regions[region] == null) region = 0;
+                int region = AffectedRegion(city, Singleton<DistrictManager>.instance.GetDistrict(spot));
                 Opposition o = new Opposition { Building = id, BuildIndex = segments[id].m_buildIndex, Road = true, Kind = (int)kind, Region = region, Homes = homes,
                     State = (int)OppositionState.Open, Started = now, Deadline = now + GameClock.Hours(StandingRules.OppositionHours), X = spot.x, Z = spot.z };
                 oppositions.Add(o);
@@ -457,8 +472,7 @@ namespace CivicPressure
         private static Opposition AddArea(CityView city, DistrictManager districts, byte park, int homes, long now)
         {
             Vector3 centre = districts.m_parks.m_buffer[park].m_nameLocation;
-            int region = districts.GetDistrict(centre);
-            if (region >= city.Regions.Length || city.Regions[region] == null) region = 0;
+            int region = AffectedRegion(city, districts.GetDistrict(centre));
             Opposition o = new Opposition { Park = park, Kind = (int)FacilityKind.Airport, Region = region, Homes = homes, State = (int)OppositionState.Open,
                 Started = now, Deadline = now + GameClock.Hours(StandingRules.OppositionHours), X = centre.x, Z = centre.z };
             oppositions.Add(o);
@@ -473,11 +487,12 @@ namespace CivicPressure
             bool[] near = AreaMask(districts, park, radius);
             if (near == null) return HomesNear(buildings, districts.m_parks.m_buffer[park].m_nameLocation, radius);
             int homes = 0;
+            Array.Clear(homeDistricts, 0, homeDistricts.Length);
             for (int i = 1; i < buildings.Length; i++)
             {
                 Building b = buildings[i];
                 if ((b.m_flags & (Building.Flags.Created | Building.Flags.Deleted)) != Building.Flags.Created || b.Info == null || !(b.Info.m_buildingAI is ResidentialBuildingAI)) continue;
-                if (InMask(near, b.m_position.x, b.m_position.z)) homes++;
+                if (InMask(near, b.m_position.x, b.m_position.z)) { homes++; homeDistricts[districts.GetDistrict(b.m_position)]++; }
             }
             return homes;
         }
@@ -617,10 +632,19 @@ namespace CivicPressure
             return text.Replace("{0}", StandingRules.ConditionRadius(kind).ToString("0")).Replace("{1}", needed.ToString());
         }
 
+        // Homes of the last count, by district.
+        private static readonly int[] homeDistricts = new int[256];
+        private static int AffectedRegion(CityView city, int own)
+        {
+            if (own >= city.Regions.Length || city.Regions[own] == null) own = 0;
+            return StandingRules.OppositionRegion(own, city.Regions[own] != null && city.Regions[own].Residents > 0, homeDistricts);
+        }
         private static readonly List<ushort> nearbyHomes=new List<ushort>();
         private static int HomesNear(Building[] buildings, Vector3 position, float radius)
         {
             int homes = 0;
+            Array.Clear(homeDistricts, 0, homeDistricts.Length);
+            DistrictManager districts = Singleton<DistrictManager>.instance;
             float r2 = radius * radius;
             BuildingArea.Fill(buildings,Singleton<BuildingManager>.instance.m_buildingGrid,position-Vector3.one*radius,position+Vector3.one*radius,nearbyHomes);
             foreach (ushort i in nearbyHomes)
@@ -628,9 +652,42 @@ namespace CivicPressure
                 Building b = buildings[i];
                 if ((b.m_flags & (Building.Flags.Created | Building.Flags.Deleted)) != Building.Flags.Created || b.Info == null || !(b.Info.m_buildingAI is ResidentialBuildingAI)) continue;
                 float dx = b.m_position.x - position.x, dz = b.m_position.z - position.z;
-                if (dx * dx + dz * dz <= r2) homes++;
+                if (dx * dx + dz * dz <= r2) { homes++; homeDistricts[districts.GetDistrict(b.m_position)]++; }
             }
             return homes;
+        }
+
+        // Height does not count: the game adjusts it when a building is rebuilt or the ground nearby changes.
+        private static bool Elsewhere(Vector3 a, Vector3 b) { return Math.Abs(a.x - b.x) > 1 || Math.Abs(a.z - b.z) > 1; }
+        private static bool Moved(Opposition o, Building b) { return Elsewhere(new Vector3(o.X, 0, o.Z), b.m_position); }
+
+        // The relocate tool keeps the building: ask again at the new place. False when nobody there objects.
+        private static bool StillOpposed(CityView city, Opposition o)
+        {
+            if (o.Road || o.Park != 0) return true;
+            Building[] buildings = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
+            Building b = buildings[o.Building];
+            if (!Moved(o, b)) return true;
+            int homes = HomesNear(buildings, b.m_position, StandingRules.Radius(o.Kind));
+            if (!StandingRules.Opposes(o.Kind, homes)) return false;
+            o.X = b.m_position.x; o.Z = b.m_position.z; o.Homes = homes;
+            o.Region = AffectedRegion(city, Singleton<DistrictManager>.instance.GetDistrict(b.m_position));
+            // What an agreement asks for is counted around the new place from now on.
+            if (o.State == (int)OppositionState.Agreed) { o.Baseline = ConditionCount(o); o.Progress = -1; }
+            return true;
+        }
+
+        // A junction built into the road replaced the segment: follow the piece nearest to the old middle.
+        private static ushort Piece(NetSegment[] segments, Opposition o)
+        {
+            ushort found = 0; float best = StandingRules.RoadGroupRadius * StandingRules.RoadGroupRadius;
+            for (int i = 1; i < segments.Length; i++)
+            {
+                if (segments[i].m_buildIndex != o.BuildIndex || (segments[i].m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted)) != NetSegment.Flags.Created || (int)LoudNet(segments[i].Info) != o.Kind) continue;
+                float dx = segments[i].m_middlePosition.x - o.X, dz = segments[i].m_middlePosition.z - o.Z, distance = dx * dx + dz * dz;
+                if (distance <= best) { best = distance; found = (ushort)i; }
+            }
+            return found;
         }
 
         private static bool FacilityStands(Opposition o)
@@ -638,6 +695,11 @@ namespace CivicPressure
             if (o.Road)
             {
                 NetSegment[] segments = Singleton<NetManager>.instance.m_segments.m_buffer;
+                if (o.Building >= segments.Length || (segments[o.Building].m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted)) != NetSegment.Flags.Created || segments[o.Building].m_buildIndex != o.BuildIndex)
+                {
+                    ushort piece = Piece(segments, o);
+                    if (piece != 0) o.Building = piece;
+                }
                 return o.Building < segments.Length && (segments[o.Building].m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted)) == NetSegment.Flags.Created && segments[o.Building].m_buildIndex == o.BuildIndex;
             }
             if (o.Park != 0)
@@ -658,11 +720,11 @@ namespace CivicPressure
                 bool open = o.State == (int)OppositionState.Open;
                 bool notice = o.State == (int)OppositionState.Enforced && o.NoticeDue > 0;
                 bool agreed = o.State == (int)OppositionState.Agreed;
-                if ((open || notice || agreed) && !FacilityStands(o))
+                if ((open || notice || agreed) && !(FacilityStands(o) && StillOpposed(city, o)))
                 {
                     o.State = (int)OppositionState.Relocated; o.NoticeDue = 0; o.Closed = now;
                     CivicRecords.ChangeTrust(o.Region, StandingRules.RelocateTrust);
-                    CivicChirper.PostComplaint(Area(city, o.Region) + " · " + KindName(o.Kind) + L.T(" · 시설 철거로 주민 반대가 해소되었습니다. #시설반대"), city, o.Region);
+                    CivicChirper.PostComplaint(Area(city, o.Region) + " · " + KindName(o.Kind) + L.T(" · 시설 철거·이전으로 주민 반대가 해소되었습니다. #시설반대"), city, o.Region);
                     continue;
                 }
                 if (open && now >= o.Deadline) { Enforce(city, o, now, false); continue; }
@@ -688,14 +750,25 @@ namespace CivicPressure
                 }
                 if (notice && now >= o.NoticeDue)
                 {
-                    o.NoticeDue = 0;
-                    if (CivicUnrest.ProtestsEnabled) CivicRecords.NextCause = L.T("시설 반대: ") + KindName(o.Kind);
-                    CivicUnrest.RequestEvent(city.Generation, o.Region, o.Riot);
+                    if (city.Regions[o.Region] == null) { oppositions.RemoveAt(i); continue; }
+                    if (CivicUnrest.MarchPossible(city, o.Region)) CivicUnrest.SearchForOpposition(city, o);
+                    else { o.NoticeDue = 0; o.Closed = now; }
                     continue;
                 }
                 // Keep closed entries only while their happiness penalty can still apply.
                 if (!open && !notice && now - o.Closed >= GameClock.Hours(StandingRules.PenaltyDays * 24)) oppositions.RemoveAt(i);
             }
+        }
+
+        internal static bool OppositionPending(Opposition opposition)
+        {
+            return Features.Opposition && opposition.State == (int)OppositionState.Enforced &&
+                opposition.NoticeDue > 0 && oppositions.Contains(opposition) && FacilityStands(opposition);
+        }
+
+        internal static string OppositionCause(Opposition opposition)
+        {
+            return L.T("시설 반대: ") + KindName(opposition.Kind);
         }
 
         // broken: a conditional agreement whose condition was not met in time; same result as forcing it through.
@@ -705,8 +778,8 @@ namespace CivicPressure
             StandingRules.RecordEnforcement(period, o);
             CivicRecords.ChangeTrust(o.Region, StandingRules.EnforceTrust);
             Enforcement kind = StandingRules.Enforce(o.Kind, Difficulty.Level);
-            // Protests switched off in the options: the district is only disappointed.
-            if (kind != Enforcement.Penalty && !CivicUnrest.ProtestsEnabled) kind = Enforcement.Penalty;
+            // No march can come from here (protests off in the options, nobody lives there): the district is only disappointed.
+            if (kind != Enforcement.Penalty && !CivicUnrest.MarchPossible(city, o.Region)) kind = Enforcement.Penalty;
             string head = Area(city, o.Region) + " · " + KindName(o.Kind) + (broken ? L.T(" · 합의 조건을 지키지 못했습니다") : "");
             if (kind == Enforcement.Penalty)
             {
@@ -726,6 +799,8 @@ namespace CivicPressure
         private static void Suggest(CityView city, long now)
         {
             if (!Features.Suggestions) { suggestions.Clear(); forceSuggestion = false; return; }
+            // Just loaded: shortages still being measured must not count as a promise kept.
+            if (CivicComplaints.Settling) return;
             for (int i = suggestions.Count - 1; i >= 0; i--)
             {
                 Suggestion s = suggestions[i];
@@ -800,7 +875,7 @@ namespace CivicPressure
                 RegionView area = o.Region < city.Regions.Length ? city.Regions[o.Region] : null;
                 int cost = StandingRules.CompensationCost(o.Kind, o.Homes);
                 Enforcement kind = StandingRules.Enforce(o.Kind, Difficulty.Level);
-                if (kind != Enforcement.Penalty && !CivicUnrest.ProtestsEnabled) kind = Enforcement.Penalty;
+                if (kind != Enforcement.Penalty && !CivicUnrest.MarchPossible(city, o.Region)) kind = Enforcement.Penalty;
                 string consequence = kind == Enforcement.Penalty ? L.T("구청 신뢰 하락 · 7일간 지역 행복도 감점") : kind == Enforcement.Protest ? L.T("구청 신뢰 하락 · 반대 집회 예고") : L.T("구청 신뢰 하락 · 격렬한 시위(폭동) 예고");
                 int condition = (int)StandingRules.ConditionFor(o.Kind);
                 string road = notice ? L.T("예고 시간이 되면 행진이 시작됩니다. 설명회·보상이나 시설 철거로 취소할 수 있습니다.")

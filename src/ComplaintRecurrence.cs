@@ -18,6 +18,13 @@ namespace CivicPressure
                 s.Stamp = GameClock.Rebase(s.Stamp, now, factor);
             }
         }
+        // A problem counts as the same one for 7 days of the day/night clock, but never past a calendar year: without
+        // Real Time one day and night takes about 112 calendar days, so 7 of them reached back two years.
+        internal static long Window { get { return Math.Max(GameClock.DayTicks*3/2,Math.Min(7*GameClock.DayTicks,365*TimeSpan.TicksPerDay)); } }
+        // Back only in the second half of that time: still a recurrence, at half the penalty.
+        private static bool Fading(RecurrenceState s){return s.Stamp-s.Consumed>Window/2;}
+        private static int Loss(int reason,RecurrenceState s){int full=Math.Min(3,s.Current)*(ComplaintRules.Slow(reason)?1:2);return Fading(s)?(full+1)/2:full;}
+        private static double Cut(int reason,RecurrenceState s){return (1-Factor(reason,s.Current))/(Fading(s)?2:1);}
         internal const string Key = "CivicPressure.ComplaintRecurrence";
         private static readonly Dictionary<int,RecurrenceState> states = new Dictionary<int,RecurrenceState>();
         private static byte[] preserved;
@@ -31,6 +38,12 @@ namespace CivicPressure
             int key=Identity(region,reason);RecurrenceState s;
             if(!states.TryGetValue(key,out s)){s=new RecurrenceState();states.Add(key,s);}
             if(ended>s.Solved)s.Solved=ended;
+        }
+        // A district number released: whatever takes the number next is a different place, so no streak carries over.
+        internal static void Dropped(int region)
+        {
+            if(preserved!=null || region<0 || region>=256)return;
+            for(int reason=0;reason<ComplaintRules.ReasonCount;reason++)states.Remove(Identity(region,reason));
         }
         internal static void Maintain(CityView city)
         {
@@ -50,13 +63,14 @@ namespace CivicPressure
             if(!states.TryGetValue(key,out s)){s=new RecurrenceState();states.Add(key,s);}
             if(s.Stamp==c.Since)return 0;
             s.Stamp=c.Since;
-            bool repeat=s.Solved>0 && s.Solved>s.Consumed && now>=s.Solved && now-s.Solved<=7*GameClock.DayTicks;
+            // Counted to the day the problem came back (Since), not to the later intake.
+            bool repeat=s.Solved>0 && s.Solved>s.Consumed && now>=s.Solved && c.Since-s.Solved<=Window;
             s.Current=repeat ? Math.Min(99,s.Streak+1) : 0;s.Streak=s.Current;
             s.Consumed=s.Solved;
             if(s.Solved>now){s.Solved=0;s.Consumed=0;}
             if(s.Current==0)return 0;
-            c.Deadline=now+(long)((c.Deadline-now)*Factor(c.Reason,s.Current));
-            return Math.Min(3,s.Current)*(ComplaintRules.Slow(c.Reason)?1:2);
+            c.Deadline=now+(long)((c.Deadline-now)*(1-Cut(c.Reason,s)));
+            return Loss(c.Reason,s);
         }
         private static RecurrenceState Active(ComplaintRecord c)
         {
@@ -67,7 +81,7 @@ namespace CivicPressure
         internal static void AdjustPromise(ComplaintRecord c,long previousDeadline)
         {
             RecurrenceState s=Active(c);
-            if(s!=null && s.Current>0 && c.Deadline>previousDeadline)c.Deadline=previousDeadline+(long)((c.Deadline-previousDeadline)*Factor(c.Reason,s.Current));
+            if(s!=null && s.Current>0 && c.Deadline>previousDeadline)c.Deadline=previousDeadline+(long)((c.Deadline-previousDeadline)*(1-Cut(c.Reason,s)));
         }
         internal static string Badge(ComplaintRecord c)
         {
@@ -76,7 +90,7 @@ namespace CivicPressure
         internal static string Detail(ComplaintRecord c)
         {
             RecurrenceState s=Active(c);
-            return s==null || s.Current==0 ? "" : L.T("이전 해결 ")+new DateTime(s.Consumed).ToString("MM-dd HH:mm")+L.T(" · 대응 기한 ")+((1-Factor(c.Reason,s.Current))*100).ToString("0")+L.T("% 단축");
+            return s==null || s.Current==0 ? "" : L.T("이전 해결 ")+new DateTime(s.Consumed).ToString("yyyy-MM-dd")+L.T(" · 대응 기한 ")+(Cut(c.Reason,s)*100).ToString("0.#")+L.T("% 단축")+(Fading(s)?L.T(" · 시간이 지나 불이익 절반"):"");
         }
         internal static byte[] Save()
         {

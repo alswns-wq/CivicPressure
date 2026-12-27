@@ -90,7 +90,7 @@ namespace CivicPressure
         private static void DevForceEnd(CityView city, DateTime now)
         {
             bool notice = CivicRecords.Notice != null, searching = search != null;
-            search = null; manualRequest = 0; manualSearch = false; riotSearch = false; meetingTarget = null;
+            search = null; oppositionSearch = null; manualRequest = 0; manualSearch = false; riotSearch = false; meetingTarget = null;
             CivicRecords.Notice = null;
             UnrestEvent e = state.Event;
             if (e == null)

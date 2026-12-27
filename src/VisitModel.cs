@@ -9,6 +9,7 @@ namespace CivicPressure
         internal int Key;
         internal uint Citizen;
         internal ushort Home, Office;
+        internal uint OfficeIndex;
         internal long Started;
         // Last seen within VisitRules.ArrivalRadius of the office while travelling.
         internal bool Near;

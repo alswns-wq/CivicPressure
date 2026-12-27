@@ -41,6 +41,21 @@ namespace CivicPressure
             return count + 0.5 * Math.Min(count, Math.Max(0, severe));
         }
 
+        // Unemployment and short-staffed workplaces are two sides of one problem: only the heaviest of the three job reasons counts.
+        internal static double Penalty(int reason, int[] affected, int[] severe, int residents)
+        {
+            double value = Single(reason, affected, severe, residents);
+            if (ComplaintRules.Labor(reason))
+                for (int i = 0; i < Weights.Length; i++)
+                {
+                    double other = i == reason || !ComplaintRules.Labor(i) ? 0 : Single(i, affected, severe, residents);
+                    if (other > value || (other == value && i < reason)) return 0;
+                }
+            return value;
+        }
+        private static double Single(int i, int[] affected, int[] severe, int residents)
+        { return Penalty(i, i < affected.Length ? affected[i] : 0, i < severe.Length ? severe[i] : 0, residents); }
+
         internal static double Penalty(int reason, int affected, int severe, int residents)
         {
             int count = Math.Min(Math.Max(0, residents), Math.Max(0, affected));
@@ -69,7 +84,7 @@ namespace CivicPressure
         {
             if (residents <= 0 && abandoned <= 0) return double.NaN;
             double value = 100 - AbandonmentPenalty(abandoned, buildings);
-            for (int i = 0; i < Weights.Length; i++) value -= Penalty(i, i < affected.Length ? affected[i] : 0, i < severe.Length ? severe[i] : 0, residents);
+            for (int i = 0; i < Weights.Length; i++) value -= Penalty(i, affected, severe, residents);
             return Math.Max(0, Math.Min(100, value));
         }
 

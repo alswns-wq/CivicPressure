@@ -181,23 +181,25 @@ namespace CivicPressure
         private static bool AvoidCrowd(ushort segmentID, ref NetSegment segment, bool enableVehicle,
             VehicleInfo.VehicleType ___m_vehicleTypes, VehicleInfo.VehicleCategoryPart1 ___m_vehicleCategoriesPart1,
             VehicleInfo.VehicleCategoryPart2 ___m_vehicleCategoriesPart2,
-            uint ___m_calculating,
+            uint ___m_calculating, uint ___m_startLaneA, uint ___m_startLaneB,
             ref bool __result)
         {
             if (DevRiotPassage.Allows(CivicUnrest.Closure, segmentID, ___m_calculating,
                 VehicleInfo.GetCategory(___m_vehicleCategoriesPart1, ___m_vehicleCategoriesPart2))) return true;
             if (!TrafficRouting.Block(CivicUnrest.Closure, segmentID, ref segment, enableVehicle, ___m_vehicleTypes,
-                VehicleInfo.GetCategory(___m_vehicleCategoriesPart1, ___m_vehicleCategoriesPart2))) return true;
+                VehicleInfo.GetCategory(___m_vehicleCategoriesPart1, ___m_vehicleCategoriesPart2)) ||
+                TrafficRouting.StartsOn(segmentID, ___m_startLaneA, ___m_startLaneB)) return true;
             // The return value means "blocked candidate": it enables the native node U-turn branch.
             __result = true; return false;
         }
         private static bool AvoidCrowdTMPE(ushort nextSegmentId, ref NetSegment nextSegment, bool enableVehicle,
             VehicleInfo.VehicleType ___vehicleTypes_, VehicleInfo.VehicleCategory ___vehicleCategory_,
-            uint ___calculating_,
+            uint ___calculating_, uint ___startLaneA_, uint ___startLaneB_,
             ref bool __result)
         {
             if (DevRiotPassage.Allows(CivicUnrest.Closure, nextSegmentId, ___calculating_, ___vehicleCategory_)) return true;
-            if (!TrafficRouting.Block(CivicUnrest.Closure, nextSegmentId, ref nextSegment, enableVehicle, ___vehicleTypes_, ___vehicleCategory_)) return true;
+            if (!TrafficRouting.Block(CivicUnrest.Closure, nextSegmentId, ref nextSegment, enableVehicle, ___vehicleTypes_, ___vehicleCategory_) ||
+                TrafficRouting.StartsOn(nextSegmentId, ___startLaneA_, ___startLaneB_)) return true;
             __result = true; return false;
         }
         private static void DevPathComplete(uint unit) { DevRiotPassage.Completed(unit); }
@@ -238,7 +240,8 @@ namespace CivicPressure
         {
             __state = policePathCategory;
             policePathCategory = VehicleInfo.VehicleCategory.None;
-            if (!PoliceDeployment.Owns(vehicleID)) return;
+            // On its way home it has no target; sending it to the scene again would undo the return.
+            if (vehicleData.m_targetBuilding == 0 || !PoliceDeployment.Owns(vehicleID)) return;
             policePathCategory = VehicleInfo.VehicleCategory.Police;
             vehicleData.m_flags |= Vehicle.Flags.Emergency2;
             endPos = PoliceDeployment.Target(vehicleID); endBothWays = true; undergroundTarget = false;

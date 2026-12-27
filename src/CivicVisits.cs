@@ -58,11 +58,10 @@ namespace CivicPressure
                 {
                     Citizen[] citizens = Singleton<CitizenManager>.instance.m_citizens.m_buffer;
                     Citizen person = citizens[visit.Citizen];
-                    RegionView area = c.Region >= 0 && c.Region < city.Regions.Length ? city.Regions[c.Region] : null;
-                    ushort serviceOffice = area != null && area.OfficeTransferred ? area.ServiceOfficeId : area != null ? area.OfficeId : (ushort)0;
+                    ushort serviceOffice = ComplaintOffice(city, c.Region);
                     Building[] buildings = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
-                    if (serviceOffice != visit.Office || visit.Office >= buildings.Length || !CivicSimulation.Live(buildings[visit.Office]) ||
-                        (buildings[visit.Office].m_flags & (Building.Flags.Collapsed | Building.Flags.BurnedDown)) != 0)
+                    if (serviceOffice != visit.Office || visit.Office >= buildings.Length ||
+                        !CivicSimulation.Assignable(buildings[visit.Office]) || buildings[visit.Office].m_buildIndex != visit.OfficeIndex)
                     {
                         visits.Remove(key);
                         if (followCitizen == (int)visit.Citizen) followCitizen = 0;
@@ -93,7 +92,8 @@ namespace CivicPressure
                 if (citizen == 0) { Event("출발할 수 있는 주민이 집에 없음: 일반 접수"); return false; }
                 Event("방문자 출발: 시민 #" + citizen + " → 건물 #" + office);
                 followCitizen = (int)citizen;
-                visits[key] = new VisitRecord { Key = key, Citizen = citizen, Home = home.Building, Office = office, Started = now };
+                visits[key] = new VisitRecord { Key = key, Citizen = citizen, Home = home.Building, Office = office,
+                    OfficeIndex = Singleton<BuildingManager>.instance.m_buildings.m_buffer[office].m_buildIndex, Started = now };
                 return true;
             }
             catch (Exception error)
@@ -115,30 +115,28 @@ namespace CivicPressure
         // The problem went away while the visitor was travelling.
         internal static void Cancel(int key) { visits.Remove(key); arrived.Remove(key); }
 
+        internal static ushort ComplaintOffice(CityView city, int region)
+        {
+            if (region < 0 || region >= city.Regions.Length) return 0;
+            RegionView area = city.Regions[region];
+            if (area == null) return 0;
+            if (area.OfficeTransferred && area.ServiceOfficeId != 0) return area.ServiceOfficeId;
+            return area.OfficeId != 0 ? area.OfficeId : city.CityHallId;
+        }
+
         private static bool InPerson(int region, CityView city, ComplaintHome home, out ushort office)
         {
-            office = 0;
-            RegionView area = region >= 0 && region < city.Regions.Length ? city.Regions[region] : null;
-            if (area == null || home == null || home.Building == 0) return false;
+            office = ComplaintOffice(city, region);
+            if (office == 0 || home == null || home.Building == 0 || office == home.Building) return false;
             Building[] buildings = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
             if (home.Building >= buildings.Length || !CivicSimulation.Live(buildings[home.Building]) || buildings[home.Building].m_buildIndex != home.BuildIndex) return false;
-            ushort hall = city.CityHallId;
-            bool officeDistrict = area.OfficeId != 0;
-            if (area.OfficeTransferred && area.ServiceOfficeId != 0)
-            {
-                office = area.ServiceOfficeId;
-                return office < buildings.Length && (buildings[office].m_flags & Building.Flags.Active) != 0 && office != home.Building;
-            }
-            bool hallDistrict = false;
-            float distance = float.MaxValue;
-            if (!officeDistrict && hall != 0 && hall < buildings.Length && CivicSimulation.Live(buildings[hall]))
-            {
-                hallDistrict = Singleton<DistrictManager>.instance.GetDistrict(buildings[hall].m_position) == region;
-                distance = Vector3.Distance(buildings[hall].m_position, buildings[home.Building].m_position);
-            }
-            if (!VisitRules.InPerson(officeDistrict, hallDistrict, region == 0, distance)) return false;
-            office = officeDistrict ? area.OfficeId : hall;
-            return office != 0 && office < buildings.Length && (buildings[office].m_flags & Building.Flags.Active) != 0 && office != home.Building;
+            if (office >= buildings.Length || !CivicSimulation.Assignable(buildings[office]) ||
+                (buildings[office].m_flags & Building.Flags.Active) == 0) return false;
+            RegionView area = city.Regions[region];
+            if (area.OfficeId != 0 || area.OfficeTransferred) return true;
+            Vector3 position = buildings[office].m_position;
+            bool hallDistrict = Singleton<DistrictManager>.instance.GetDistrict(position) == region;
+            return VisitRules.InPerson(false, hallDistrict, region == 0, Vector3.Distance(position, buildings[home.Building].m_position));
         }
 
         internal static bool CanVisit(int region, CityView city, ComplaintHome home)

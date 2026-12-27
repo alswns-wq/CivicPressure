@@ -198,7 +198,7 @@ reinforced=0; DevCasualties.Reset(); DevClearTargets(); CivicUnrest.DevResetArme
             DevArmedCars.Remove(id);
             List<PoliceUnit> list = new List<PoliceUnit>(Units(current));
             list.RemoveAll(delegate(PoliceUnit u) { return u.Vehicle == id; });
-            if (list.Count == 0) { current.DeployedVehicle = current.DeployedStation = 0; current.Support = new PoliceUnit[0]; current.Police = false; current.PoliceAt = 0; }
+            if (list.Count == 0) { current.DeployedVehicle = current.DeployedStation = 0; current.Support = new PoliceUnit[0]; current.Police = false; current.PoliceAt = 0; CivicUnrest.ConvoyLost(); }
             else { SetLead(current, list[0]); list.RemoveAt(0); current.Support = list.ToArray(); }
         }
         internal static void Release()

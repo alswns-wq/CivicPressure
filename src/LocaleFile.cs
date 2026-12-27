@@ -53,9 +53,21 @@ namespace CivicPressure
             foreach (KeyValuePair<string, object> item in (Dictionary<string, object>)value)
             {
                 string translation = item.Value as string;
-                if (!string.IsNullOrEmpty(translation)) data.Strings[item.Key] = translation;
+                if (!string.IsNullOrEmpty(translation) && Fits(item.Key, translation)) data.Strings[item.Key] = translation;
             }
             return data;
+        }
+
+        // A damaged "{0}" would throw while a window is drawn. Such a line counts as missing and falls back to English.
+        private static bool Fits(string key, string translation)
+        {
+            // Some English lines carry a number their Korean source leaves out.
+            key += L.In(key, 1);
+            int count = 0;
+            while (key.IndexOf("{" + count, StringComparison.Ordinal) >= 0) count++;
+            if (count == 0) return true;
+            try { string.Format(translation, new object[count]); return true; }
+            catch (FormatException) { return false; }
         }
 
         // entries: source key and the reference text to translate (English).

@@ -69,8 +69,11 @@ namespace CivicPressure
             Initialize(); railLeft.value = left; railY.value = y;
             ButtonPositionRevision++; GameSettings.SaveAll();
         }
-        internal static void SetMapMarkers(bool on) { Initialize(); mapMarkers.value = on; GameSettings.SaveAll(); }
-        internal static void SetVisitorMarkers(bool on) { Initialize(); visitorMarkers.value = on; GameSettings.SaveAll(); Features.VisitorMarkers = on; }
+        internal static void SetMapMarkers(bool on) { Initialize(); mapMarkers.value = on; GameSettings.SaveAll(); Check(mapBox, on); }
+        internal static void SetVisitorMarkers(bool on) { Initialize(); visitorMarkers.value = on; GameSettings.SaveAll(); Features.VisitorMarkers = on; Check(visitorBox, on); }
+        // The panel's own buttons change these too: keep the open options page in step.
+        private static UICheckBox mapBox, visitorBox;
+        private static void Check(UICheckBox box, bool on) { if (box != null && box.isChecked != on) box.isChecked = on; }
         internal static void CreateUI(UIHelperBase helper)
         {
             Initialize();
@@ -131,8 +134,8 @@ namespace CivicPressure
             sizeText = Caption(display, UiScale + "%");
             display.AddButton(L.T("기본 크기로"), delegate { if (sizeSlider != null) sizeSlider.value = 100; });
             display.AddCheckbox(L.T("창 애니메이션"), animations.value, delegate(bool on) { animations.value = on; GameSettings.SaveAll(); });
-            display.AddCheckbox(L.T("방문자 표시 유지"), visitorMarkers.value, delegate(bool on) { SetVisitorMarkers(on); });
-            display.AddCheckbox(L.T("민원 지도 표시 유지"), mapMarkers.value, delegate(bool on) { SetMapMarkers(on); });
+            visitorBox = display.AddCheckbox(L.T("방문자 표시 유지"), visitorMarkers.value, delegate(bool on) { SetVisitorMarkers(on); }) as UICheckBox;
+            mapBox = display.AddCheckbox(L.T("민원 지도 표시 유지"), mapMarkers.value, delegate(bool on) { SetMapMarkers(on); }) as UICheckBox;
         }
         private static void ChooseLevel(int level)
         {
@@ -152,14 +155,14 @@ namespace CivicPressure
         private static string LevelRules()
         {
             string head = L.T("현재 난이도 ") + Difficulty.Level + L.T("단계 · ");
-            if (Difficulty.Level >= 5) return head + L.T("사이렌 시설(소방서·경찰서·병원)도 반대 대상 · 강행하면 폭동 예고");
+            if (Difficulty.Level >= 5) return head + L.T("사이렌 시설(소방서·경찰서·병원)도 반대 대상 · 다른 시설을 강행하면 폭동 예고");
             if (Difficulty.Level >= 3) return head + L.T("강행하면 반대 집회 예고");
             return head + L.T("강행해도 집회는 없고 신뢰 하락과 행복도 감점만");
         }
 
         private static string ExtremeWarning()
         {
-            return L.T("5단계에서만 켜지는 규칙입니다.\n\n• 사이렌 시설 반대: 소방서·경찰서·병원을 주거지 가까이 지으면 주민이 반대합니다(반경 250m, 주택 6채 이상).\n• 강행 시 폭동: 주민 반대를 무시하면 반대 집회가 아니라 격렬한 시위(폭동)가 예고됩니다.\n• 감점·사건 빈도·대응 기한도 가장 가혹합니다.\n\n이미 지어 둔 시설은 그대로이며, 바꾼 뒤 새로 짓는 시설부터 적용됩니다.");
+            return L.T("5단계에서만 켜지는 규칙입니다.\n\n• 사이렌 시설 반대: 소방서·경찰서·병원을 주거지 가까이 지으면 주민이 반대합니다(반경 250m, 주택 6채 이상).\n• 강행 시 폭동: 주민 반대를 무시하면 반대 집회가 아니라 격렬한 시위(폭동)가 예고됩니다. 사이렌 시설은 강행해도 폭동 없이 신뢰 하락과 행복도 감점만 있습니다.\n• 감점·사건 빈도·대응 기한도 가장 가혹합니다.\n\n이미 지어 둔 시설은 그대로이며, 바꾼 뒤 새로 짓는 시설부터 적용됩니다.");
         }
 
         private static void AddValue(UIHelperBase group, int value)

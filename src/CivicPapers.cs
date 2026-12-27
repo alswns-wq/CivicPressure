@@ -27,7 +27,8 @@ namespace CivicPressure
         private readonly int[] docIndex = new int[2];
         private readonly ComplaintView[] shownDoc = new ComplaintView[2];
         private int region = -1, eventRegion = -1, recordIndex, demandIndex;
-        private bool incidents;
+        private bool incidents; private string recordText;
+        private float swappedUntil;
         // An answer waits for the simulation; the stamp falls only when the answer was really taken.
         private ComplaintView pending;
         private string pendingStamp = "";
@@ -72,9 +73,12 @@ namespace CivicPressure
             if (decided != null && TabOf(decided) == tab) return decided;
             // An answered sheet can leave the pile before its stamp has been shown.
             if (pending != null && pending.Key == docKey[tab] && pending.Stamp == docStamp[tab] && Same(pending, shownDoc[tab])) return pending;
-            for (int i = 0; i < pile.Count; i++) if (pile[i].Key == docKey[tab] && pile[i].Stamp == docStamp[tab]) { docIndex[tab] = i; return pile[i]; }
+            // A visitor's sheet has stamp -1 until the resident arrives; the filed complaint is the same sheet.
+            for (int i = 0; i < pile.Count; i++) if (pile[i].Key == docKey[tab] && (pile[i].Stamp == docStamp[tab] || docStamp[tab] == -1)) { docIndex[tab] = i; docStamp[tab] = pile[i].Stamp; return pile[i]; }
             if (pile.Count == 0) return null;
             docIndex[tab] = Math.Max(0, Math.Min(docIndex[tab], pile.Count - 1));
+            // The sheet on top was closed by itself: a click meant for it must not answer the next one.
+            swappedUntil = Time.realtimeSinceStartup + .6f;
             Pick(pile[docIndex[tab]]);
             return pile[docIndex[tab]];
         }
@@ -83,9 +87,11 @@ namespace CivicPressure
         {
             List<ComplaintView> pile = Pile(open);
             if (pile.Count == 0) return;
-            Current(open, pile);
             decided = null;
-            docIndex[open] = ((docIndex[open] + step) % pile.Count + pile.Count) % pile.Count;
+            int at = pile.FindIndex(delegate(ComplaintView c) { return c.Key == docKey[open] && c.Stamp == docStamp[open]; });
+            // A sheet that has left the pile gave its place to the next one.
+            at = at >= 0 ? at + step : step > 0 ? docIndex[open] : docIndex[open] - 1;
+            docIndex[open] = (at % pile.Count + pile.Count) % pile.Count;
             Pick(pile[docIndex[open]]);
             page = Page.Sheet; shownOrder = step;
             Render();
@@ -102,7 +108,7 @@ namespace CivicPressure
         // ---- Answers ----
         private void Answer(ComplaintView c, bool accept, bool agreement, string stamp)
         {
-            if (pending != null) return;
+            if (pending != null || Time.realtimeSinceStartup < swappedUntil) return;
             CivicSimulation.Decide(c.Key, c.Stamp, accept, agreement, CivicSimulation.View.Generation);
             pending = c; pendingStamp = stamp; pendingUntil = Time.realtimeSinceStartup + 3;
         }
@@ -132,6 +138,7 @@ namespace CivicPressure
         {
             if (!initialized) return;
             if (open == None || away) { Swap("", "", false); return; }
+            if (open == Unrest && page == Page.Demands && !CivicUnrest.View.Active) page = Page.Sheet;
             string sheet = open + "/" + page, text = L.Current + "/" + Difficulty.Level + "/";
             ComplaintView doc = null; List<ComplaintView> pile = null;
             if (open <= Opinions)
@@ -178,8 +185,9 @@ namespace CivicPressure
                 catch (Exception error) { Debug.LogError("[CivicPressure] Sheet " + sheet + ": " + error); }
                 if (body != null && scrolled > 0) body.scrollPosition = new Vector2(0, scrolled);
                 paper.relativePosition = Resting(paper);
-                BringToFront();
-                if (helpWindow != null && helpWindow.isVisible) helpWindow.BringToFront();
+                // A refresh of the same sheet keeps its place behind whatever the player opened over it.
+                if (same && old != null) paper.zOrder = old.zOrder;
+                else { BringToFront(); if (helpWindow != null && helpWindow.isVisible) helpWindow.BringToFront(); }
             }
             int step = shownOrder; shownOrder = 0;
             if (old == null) { if (paper != null) Slide(paper, Hidden(paper), Resting(paper), .21f, 0, true, false); }
@@ -272,16 +280,19 @@ namespace CivicPressure
                 string caption = L.T("돌아가기"); float w = Paper.Measure(caption, 0, 14, Paper.OneLine).x + 14;
                 Paper.Link(paper, caption, x - w - 2, 3, w, 30, 14, Paper.TopInk, delegate { page = Page.Sheet; Render(); });
             }
-            else if (turn)
+            else if (turn && page != Page.List)
             {
-                int count = Pile(open).Count;
-                if (count < 2 && page != Page.List) return;
+                // These stay in place on a stamped or a last sheet as well; arrows with nowhere to go only turn grey.
+                bool answered = decided != null && TabOf(decided) == open;
+                List<ComplaintView> pile = Pile(open);
+                int count = pile.Count, at = docIndex[open];
+                bool more = pile.Exists(delegate(ComplaintView c) { return c.Key != docKey[open] || c.Stamp != docStamp[open]; });
                 string list = L.T("목록"); float w = Mathf.Min(70, Paper.Measure(list, 0, 14, Paper.OneLine).x + 12);
-                if (page == Page.List) return;
-                Paper.Link(paper, list, x -= w, 3, w, 30, 14, Paper.TopInk, delegate { page = Page.List; Render(); });
-                Paper.Link(paper, "›", x -= 28, 3, 28, 30, 20, Paper.TopInk, delegate { Turn(1); }).tooltip = L.T("다음");
-                Paper.Link(paper, "‹", x -= 28, 3, 28, 30, 20, Paper.TopInk, delegate { Turn(-1); }).tooltip = L.T("이전");
-                if (x - end > 34) Paper.Text(paper, docIndex[open] + 1 + " / " + count, end + 6, 10, x - end - 8, 13, Paper.TopInk, Paper.OneLine);
+                Paper.Link(paper, list, x -= w, 3, w, 30, 14, Paper.TopInk, delegate { decided = null; page = Page.List; Render(); });
+                UIButton next = Paper.Link(paper, "›", x -= 28, 3, 28, 30, 20, Paper.TopInk, delegate { Turn(1); }), back = Paper.Link(paper, "‹", x -= 28, 3, 28, 30, 20, Paper.TopInk, delegate { Turn(-1); });
+                next.tooltip = L.T("다음"); back.tooltip = L.T("이전");
+                next.disabledTextColor = back.disabledTextColor = Paper.Ink2; next.isEnabled = back.isEnabled = more;
+                if (!answered && x - end > 34) Paper.Text(paper, at + 1 + " / " + count, end + 6, 10, x - end - 8, 13, Paper.TopInk, Paper.OneLine);
             }
         }
 
@@ -524,7 +535,7 @@ namespace CivicPressure
         {
             bool answered = ReferenceEquals(c, decided), opposition = c.Kind == ComplaintKind.Opposition, suggestion = c.Kind == ComplaintKind.Suggestion;
             string stamp = answered ? decidedStamp : opposition ? c.Improving ? "agree" : !c.CanReject ? "force" : "" : c.Promised ? "yes" : "";
-            Sheet(PaperH, L.T(TabNames[open]), !answered, false);
+            Sheet(PaperH, L.T(TabNames[open]), true, false);
             Header(Head(c.Stage), L.T(opposition ? "주민 반대 의견서" : suggestion ? "주민 건의서" : "민원 접수서"), true, stamp);
 
             string next = L.T("접기");
@@ -573,10 +584,12 @@ namespace CivicPressure
             else if (c.Visitor != 0) { Line(c.Detail, 14, Paper.Ink, 0); y += 3; Line(c.Road, 13, Paper.Ink2, 0); }
             else
             {
+                if (c.JobAdvice.Length > 0) Jobs(c);
                 List<string[]> rows = new List<string[]>();
                 string state = Rest(c.Stage);
                 if (c.Odd && c.Promised) state = L.T("검토 접수");
                 if (state.Length > 0) rows.Add(Pair(L.T("처리"), state));
+                if (c.Schools.Length > 0) rows.Add(Pair(L.T("미배정 학생"), c.Schools.Replace(" · ", "\n")));
                 rows.Add(Pair(L.T("민원인"), c.Odd ? c.Road : c.Voice));
                 Table(rows);
                 if (c.Odd && !c.Promised) { y += 5; Line(L.T("거절해도 불이익이 없습니다."), 13, Paper.Ink2, 0); }
@@ -621,8 +634,7 @@ namespace CivicPressure
                 new MouseEventHandler[] { delegate { page = Page.Sheet; Render(); }, delegate { ShowPlace(Latest(c)); } })[1].isEnabled = c.HasRoad;
             OpenBody();
             string[] sections = ComplaintGuide.Sections(c), heads = { L.T("판정 기준"), L.T("확인할 해결 방법") };
-            int allowed = Difficulty.Level >= 5 ? 0 : Difficulty.Level == 4 ? 1 : 2;
-            for (int i = 0; i < sections.Length && i < allowed; i++) { Line(heads[i], 14, Paper.Ink, Paper.Bold); Line(sections[i], 14, Paper.Ink, 0); y += 5; }
+            for (int i = 0; i < sections.Length && i < ComplaintGuide.Help; i++) { Line(heads[i], 14, Paper.Ink, Paper.Bold); Line(sections[i], 14, Paper.Ink, 0); y += 5; }
             Line(L.T("상세 집계"), 14, Paper.Ink, Paper.Bold);
             Line(c.Detail, 13, Paper.Ink, 0); y += 4;
             // The first paragraph is the resident's sentence, already on the front.
@@ -654,7 +666,7 @@ namespace CivicPressure
             Sheet(PaperH - 30, L.T(TabNames[Unrest]), false, false);
             CityView city = CivicSimulation.View;
             Header(RegionName(u.AnnouncedOrigin), L.T("집회 사전 예고"), false, "");
-            MapHere(); map.PaintNotice(city, u.AnnouncedOrigin);
+            MapHere(); map.PaintNotice(city, u.AnnouncedOrigin, u.AnnouncedSince);
             ComplaintView cause = null;
             foreach (ComplaintView c in city.Complaints)
                 if (c.Kind == ComplaintKind.Complaint && !c.Odd && c.Visitor == 0 && c.Art == u.AnnouncedReason.ToString() && (u.AnnouncedOrigin < 0 || c.Region == u.AnnouncedOrigin)) { cause = c; break; }
@@ -714,12 +726,13 @@ namespace CivicPressure
                 UILabel[] values = Table(rows);
                 if (u.PoliceVehicle == 0) Paper.Tint(values[1], Paper.Red);
                 if (map != null) Live(values[0], 14, 0, delegate { return Harm(map); });
+                Live(values[1], 14, 0, delegate { return PoliceText(CivicUnrest.View); });
             }
             else
             {
                 string cause = u.Scene == null ? "" : u.Scene.Cause;
                 float top = y;
-                rows.Add(Pair(L.T("원인"), cause.Length > 0 ? cause : L.T(u.Manual ? "수동 발생" : "자연 발생")));
+                rows.Add(Pair(L.T("원인"), cause.Length > 0 ? cause : L.T(u.FacilityOpposition ? "시설 반대 집회" : u.Manual ? "수동 발생" : "자연 발생")));
                 rows.Add(Pair(L.T("현재 상태"), u.Stage));
                 rows.Add(Pair(L.T("해산까지"), LeaveText(u)));
                 UILabel[] values = Table(rows);
@@ -895,9 +908,9 @@ namespace CivicPressure
                 new MouseEventHandler[] { delegate { mapVisible = !mapVisible; Render(); }, delegate { visitorsVisible = !visitorsVisible; Render(); }, delegate { page = Page.Admin; Render(); } });
             low[0].tooltip = L.T("주요 피해 도로 최대 12곳과 담당 행정청 표시 · 표식 클릭으로 민원 열기");
             low[1].tooltip = L.T("이 모드가 보낸 행정청 방문자 표시 · 표식을 누르면 따라갑니다");
-            live.Add(delegate { if (mapVisible && mapStatus.Length > 0) low[0].tooltip = mapStatus; if (visitorsVisible && visitorStatus.Length > 0) low[1].tooltip = visitorStatus; });
+            live.Add(delegate { if (mapVisible) low[0].tooltip = MapStatus(); if (visitorsVisible) low[1].tooltip = VisitorStatus(); });
             Row(33, new string[] { L.T("추이 보기"), grade, L.T("기록") }, new string[] { "b", CivicStanding.UnseenGrade.Length > 0 ? "go" : "b", "b" },
-                new MouseEventHandler[] { delegate { region = -1; page = Page.Trend; Render(); }, delegate { page = Page.Grade; Render(); }, delegate { region = -1; recordIndex = 0; page = Page.Records; Render(); } });
+                new MouseEventHandler[] { delegate { region = -1; page = Page.Trend; Render(); }, delegate { page = Page.Grade; Render(); }, delegate { region = -1; recordIndex = 0; recordText = null; page = Page.Records; Render(); } });
             string again = L.T("다시 집계"); float aw = Mathf.Min(120, Paper.Measure(again, 0, 13, Paper.OneLine).x + 12);
             foot -= 20;
             UILabel status = Paper.Text(inner, CensusText(), X, foot + 1, W - aw - 6, 13, Paper.Ink2, Paper.OneLine);
@@ -950,6 +963,7 @@ namespace CivicPressure
         private void BuildRegion()
         {
             RegionView area = RegionAt(region);
+            double score = area == null ? double.NaN : region < 0 ? CivicSimulation.View.CityScore : area.Score;
             Sheet(PaperH, L.T(TabNames[Happy]), false, true);
             Header(area == null ? L.T("시민을 집계하고 있습니다…") : area.Residents.ToString("N0") + L.T("명") + " · " + L.T("난이도 ") + Difficulty.Level + L.T(" / 5  ·  행복도 감점 ").Replace("  ", " ") + Difficulty.PenaltyScale.ToString("0.##") + L.T("배"), RegionName(region), false, "");
             Row(33, new string[] { L.T("이전 구"), L.T("추이 보기"), L.T("다음 구") }, new string[] { "b", "b", "b" }, new MouseEventHandler[] {
@@ -957,7 +971,7 @@ namespace CivicPressure
             OpenBody();
             if (area == null) { Line(L.T("완료된 결과를 표시합니다."), 14, Paper.Ink, 0); CloseBody(); return; }
             List<string[]> rows = new List<string[]>();
-            rows.Add(Pair(L.T("행복도"), double.IsNaN(area.Score) ? L.T("집계 대상 없음") : Score(area.Score) + " · " + Happiness.Level(area.Score)));
+            rows.Add(Pair(L.T("행복도"), double.IsNaN(score) ? L.T("집계 대상 없음") : Score(score) + " · " + Happiness.Level(score)));
             if (region >= 0) rows.Add(Pair(L.T("담당"), (area.OfficeTransferred ? area.ServiceOffice + " · " + area.TransferStage : area.Office) + (area.OfficeId != 0 ? L.T(" · 구청 신뢰 ") + area.Trust + "/100" : "")));
             rows.Add(Pair(L.T("건물"), (L.T("경고 ") + area.WarningBuildings.ToString("N0") + L.T("   ·   심각 ") + area.SevereBuildings.ToString("N0") + L.T("   ·   버려짐 ") + area.Abandoned.ToString("N0")).Replace("   ", " ")));
             if (region < 0 && area.Unlocated > 0) rows.Add(Pair(L.T(" · 거주지 미확인 ").Trim(' ', '·'), area.Unlocated.ToString("N0") + L.T("명")));
@@ -967,15 +981,15 @@ namespace CivicPressure
             for (int k = 0; k < categories.Length; k++)
             {
                 double sum = 0;
-                foreach (int reason in categoryReasons[k]) sum += Happiness.Penalty(reason, area.Affected[reason], area.Severe[reason], area.Residents);
+                foreach (int reason in categoryReasons[k]) sum += Happiness.Penalty(reason, area.Affected, area.Severe, area.Residents);
                 y += 5;
                 Cells(L.In(categories[k], L.Current), "", "", "−" + sum.ToString("0.0"), Paper.Ink, Paper.Ink, 14, Paper.Bold);
                 foreach (int reason in categoryReasons[k])
                 {
-                    int affected = area.Affected[reason], severe = area.Severe[reason];
+                    int affected = area.Affected[reason], severe = area.Severe[reason]; double cost = Happiness.Penalty(reason, area.Affected, area.Severe, area.Residents);
                     UIButton row = Paper.RowHit(body, 0, y, W, 24, null);
-                    row.tooltip = ReasonTip(reason, affected, severe, area.Residents);
-                    Cells(reason == 3 ? L.T("전기·수도 등 기반시설") : Happiness.Reasons[reason], Math.Max(0, affected - severe).ToString("N0"), severe.ToString("N0"), affected == 0 ? "0" : "−" + Happiness.Penalty(reason, affected, severe, area.Residents).ToString("0.0"),
+                    row.tooltip = ReasonTip(reason, affected, severe, area.Residents) + (reason == 10 ? ComplaintGuide.SchoolDetail(area.Schools) : ComplaintRules.Labor(reason) && RegionAt(-1) != null ? ComplaintGuide.JobDetail(RegionAt(-1).Seekers, RegionAt(-1).Openings) : "");
+                    Cells(reason == 3 ? L.T("전기·수도 등 기반시설") : Happiness.Reasons[reason], Math.Max(0, affected - severe).ToString("N0"), severe.ToString("N0"), cost == 0 ? "0" : "−" + cost.ToString("0.0"),
                         affected > 0 ? Paper.Ink : Paper.Ink2, severe > 0 ? Paper.Red : affected > 0 ? Paper.Ink : Paper.Ink2, 13, 0);
                 }
             }
@@ -983,6 +997,23 @@ namespace CivicPressure
             Line(L.T("버려진 건물 추가 감점  −") + Happiness.AbandonmentPenalty(area.Abandoned, area.Buildings).ToString("0.0") + L.T("점"), 13, Paper.Ink2, 0);
             Line(L.T("경고와 심각은 사람 수이며 서로 겹치지 않습니다. 도시 점수는 지구 점수의 평균입니다."), 13, Paper.Ink2, 0);
             CloseBody();
+        }
+
+        // Seekers against vacancies for the whole city, by schooling, with the remedy above when the difficulty allows it.
+        private void Jobs(ComplaintView c)
+        {
+            if (ComplaintGuide.Help > 1) { Line(c.JobAdvice, 14, Paper.Ink, 0); y += 4; }
+            JobRow(L.T("학력 (도시 전체)"), L.T("구직"), L.T("빈자리"), Paper.Ink2, Paper.Ink2);
+            for (int i = 0; i < c.Seekers.Length; i++)
+                JobRow(L.T(ComplaintGuide.JobLevels[i]), c.Seekers[i].ToString("N0"), c.Openings[i].ToString("N0"), Paper.Ink, c.Seekers[i] > c.Openings[i] ? Paper.Red : Paper.Ink);
+            y += 4;
+        }
+        private void JobRow(string name, string seeking, string open, Color32 ink, Color32 mark)
+        {
+            Paper.Text(body, name, 0, y + 3, 150, 13, ink, Paper.OneLine).isInteractive = false;
+            Paper.Text(body, seeking, 152, y + 3, 76, 13, mark, Paper.Right | Paper.OneLine).isInteractive = false;
+            Paper.Text(body, open, 230, y + 3, 80, 13, ink, Paper.Right | Paper.OneLine).isInteractive = false;
+            y += 22; Rule();
         }
 
         private void Cells(string name, string warning, string severe, string penalty, Color32 ink, Color32 mark, float px, int style)
@@ -1000,14 +1031,14 @@ namespace CivicPressure
                 (residents > 0 ? " · " + (100.0 * affected / residents).ToString("0.0") + "%" : "");
             if (reason == 17) tip += L.T("\n실제 대중교통 대기 시민 · 대기 카운터 64 이상 경고, 192 이상 또는 대기 포기 직전 심각 · 분 단위 시간 아님");
             if (reason == 2) tip += L.T("\n연결도로 교통 밀도 80 이상 경고 · 95 이상 심각 · 실제 통행속도 지표는 아님");
-            if (reason == 4 || reason == 5) tip += L.T("\n건물 상태 판정: 불량 방향 60%부터 경고, 80%부터 심각입니다. 실제 화재는 항상 심각입니다.");
+            if (reason == 4 || reason == 5) tip += L.T("\n건물 상태 판정: 불량 방향 60%부터 경고, 80%부터 심각입니다.");
             if (reason == 15) tip += L.T("\n완성된 운영 노선의 정류장·역 반경 800m (직선거리) · 낮/밤 전용 노선 인정");
             if (reason == 16) tip += L.T("\n운영 중인 공원 시설 반경 600m (직선거리) · 장식용 나무·빈 공원 구역 제외");
             if (reason >= 8 && reason < 13)
-                tip += "\n" + new string[] { L.T("거주 가능한 완공 주택 필요 · 주거 상실은 심각"), L.T("학생을 제외한 청년·성인의 게임 실업 상태 기준 · 상업·공업·사무 수요와는 별개"),
+                tip += "\n" + new string[] { L.T("거주 가능한 완공 주택 필요 · 주거 상실은 심각"), L.T("학생을 제외한 청년·성인 중 실업이 이어진 사람만 집계 · 직장을 잃은 지 얼마 안 된 사람은 제외"),
                     L.T("해금된 교육단계의 학교 미배정이 3게임 시간 지속 · 기존 주민 학력은 제외"), L.T("의료 범위 밖 주택"), L.T("치안 범위 밖 주택") }[reason - 8];
             double weighted = affected + severe * 0.5;
-            if (affected > 0) tip += L.T("\n환산 ") + weighted.ToString("N1") + (ComplaintRules.Slow(reason) || reason >= 15 ? L.T("명분 · 완화 항목: 기본 2점 + 완화된 비율 감점") : L.T("명분 · 기본 12점 + 비율 감점")) + L.T("\n심각 인원은 1.5배 반영 · 종결 기준 이하 소수 피해는 비율에 따라 감점 축소");
+            if (affected > 0) tip += L.T("\n환산 ") + weighted.ToString("N1") + (ComplaintRules.Labor(reason) ? L.T("명분 · 고용 세 항목은 비율에 비례하며 가장 큰 감점 하나만 적용") : ComplaintRules.Slow(reason) || reason >= 15 ? L.T("명분 · 완화 항목: 기본 2점 + 완화된 비율 감점") : L.T("명분 · 기본 12점 + 비율 감점")) + L.T("\n심각 인원은 1.5배 반영 · 종결 기준 이하 소수 피해는 비율에 따라 감점 축소");
             return tip;
         }
 
@@ -1091,16 +1122,20 @@ namespace CivicPressure
         {
             string[] pages = incidents ? CivicSimulation.Reports() : CivicSimulation.History(region);
             int[] reasons = incidents ? new int[0] : CivicSimulation.HistoryReasons(region);
+            // A new record goes to the front: stay on the one being read.
+            int kept = recordText == null ? -1 : Array.IndexOf(pages, recordText);
+            if (kept >= 0) recordIndex = kept;
             if (pages.Length > 0) recordIndex = (recordIndex % pages.Length + pages.Length) % pages.Length;
+            recordText = pages.Length == 0 ? null : pages[recordIndex];
             Sheet(PaperH, L.T(TabNames[Happy]), false, true);
             Header(pages.Length == 0 ? "" : recordIndex + 1 + " / " + pages.Length, L.T("기록"), false, "");
             for (int i = 0; i < 2; i++)
             {
                 bool second = i == 1;
-                Paper.Button(inner, L.T(second ? "시위 · 폭동" : "민원 이력"), X + i * 155, bodyTop + 8, 155, 28, incidents == second ? "go" : "b", delegate { incidents = second; recordIndex = 0; Render(); });
+                Paper.Button(inner, L.T(second ? "시위 · 폭동" : "민원 이력"), X + i * 155, bodyTop + 8, 155, 28, incidents == second ? "go" : "b", delegate { incidents = second; recordIndex = 0; recordText = null; Render(); });
             }
             bodyTop += 38;
-            if (pages.Length > 1) Row(35, new string[] { L.T("이전"), L.T("다음") }, new string[] { "b", "b" }, new MouseEventHandler[] { delegate { recordIndex--; Render(); }, delegate { recordIndex++; Render(); } });
+            if (pages.Length > 1) Row(35, new string[] { L.T("이전"), L.T("다음") }, new string[] { "b", "b" }, new MouseEventHandler[] { delegate { recordIndex--; recordText = null; Render(); }, delegate { recordIndex++; recordText = null; Render(); } });
             OpenBody();
             if (pages.Length == 0) Line(incidents ? L.T("아직 종료된 사건이 없습니다.") : L.T("이 지역의 해결된 민원이 없습니다.\n\n업데이트 이후 해결한 생활 민원부터 기록됩니다."), 14, Paper.Ink, 0);
             else

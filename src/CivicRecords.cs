@@ -68,8 +68,6 @@ namespace CivicPressure
         internal const string Key = "CivicPressure.AdministrationProgress";
         internal static long ReportRevision;
         internal static RallyNotice Notice;
-        // Cause for the next incident report (set before a requested protest, e.g. facility opposition). Not saved.
-        internal static string NextCause;
         internal static volatile IncidentReport Draft;
         private static readonly List<IncidentReport> reports = new List<IncidentReport>();
         private static readonly int[] trust = InitialTrust();
@@ -77,14 +75,31 @@ namespace CivicPressure
         private static int[] InitialTrust() { int[] values=new int[256]; for(int i=0;i<values.Length;i++) values[i]=50;return values; }
         internal static int Trust(int region) { return region>0 && region<256 ? trust[region] : 50; }
         internal static double Patience(int region) { return .5 + Trust(region)/100.0; }
+        // Jobs take longer to create, so a protest over work gives the district office three times as long. The saved
+        // cause decides, so the deadline does not jump when the complaint improves or the city is loaded again.
+        // shortcut: the cause is saved as text, so switching the language mid-protest ends the extra time; save the reason if that matters.
+        internal static int WorkPatience()
+        {
+            IncidentReport report = Draft; if (report == null) return 1;
+            string[] reasons = Happiness.Reasons;
+            for (int i = 0; i < reasons.Length; i++) if (ComplaintRules.Labor(i) && report.Cause == reasons[i]) return 3;
+            return 1;
+        }
         internal static void ChangeTrust(int region,int delta)
         { if(Available && region>0 && region<256) trust[region]=Math.Max(0,Math.Min(100,trust[region]+delta)); }
         internal static void Deadline(ComplaintRecord c, CityView city, long now)
         {
-            if(!Available || c.Reason==ComplaintRules.OddReason || !c.Open || c.ImprovingSince>0 || now<c.Deadline || c.Region<=0 || city.Regions[c.Region]==null || city.Regions[c.Region].OfficeId==0) return;
+            if(!Available || c.Reason==ComplaintRules.OddReason || !c.Open || c.ImprovingSince>0 || now<c.Deadline || c.Region<0 || city.Regions[c.Region]==null) return;
             int key=c.Region*ComplaintRules.Slots+c.Reason;
             if(penalized[key]==c.Since) return;
-            penalized[key]=c.Since;CivicStanding.Missed();ChangeTrust(c.Region,c.Promised ? -8 : -3);
+            // The review counts every missed deadline; only a district office has trust to lose.
+            penalized[key]=c.Since;CivicStanding.Missed();if(city.Regions[c.Region].OfficeId!=0)ChangeTrust(c.Region,c.Promised ? -8 : -3);
+        }
+        // A district number released: whatever takes the number next starts at the default trust with no penalties.
+        internal static void Dropped(int region)
+        {
+            if(!Available || region<=0 || region>=256) return;
+            trust[region]=50;Array.Clear(penalized,region*ComplaintRules.Slots,ComplaintRules.Slots);
         }
         internal static void Maintain(CityView city)
         {
@@ -95,15 +110,15 @@ namespace CivicPressure
         internal static string Error = "";
         internal static bool Available { get { return preserved == null; } }
         internal static void Reset() { ReportRevision++; Notice = null; Draft = null; reports.Clear(); preserved = null; Error=""; for(int i=0;i<256;i++) trust[i]=50; Array.Clear(penalized,0,penalized.Length); }
-        internal static void Begin(UnrestEvent e, CityView city, DateTime now, bool partial)
+        internal static void Begin(UnrestEvent e, CityView city, DateTime now, bool partial, RallyNotice notice, Opposition opposition)
         {
             if (!Available) return;
-            RallyNotice n = Notice;
-            Draft = new IncidentReport { Origin = e.Origin, Started = now.Ticks, Manual = e.Manual, Partial = partial,
+            RallyNotice n = opposition == null && !e.Manual ? notice : null;
+            Draft = new IncidentReport { Origin = e.Origin, Started = now.Ticks, Manual = e.Manual && opposition == null, Partial = partial,
                 Area = e.Origin < 0 ? city.CityName : city.Regions[e.Origin] == null ? L.T("변경된 지구") : city.Regions[e.Origin].Name,
-                Cause = NextCause != null ? NextCause : e.Manual ? L.T("수동 발생") : n == null ? L.T("기존 사건 · 원인 미기록") : Happiness.Reasons[n.Reason],
-                ProblemSince = n == null ? 0 : n.Since, Road = n == null ? L.T("주요 피해 도로 미기록") : n.Road, RiotAt = e.Riot ? now.Ticks : 0 };
-            NextCause = null;
+                Cause = opposition != null ? CivicStanding.OppositionCause(opposition) : e.Manual ? L.T("수동 발생") : n == null ? L.T("기존 사건 · 원인 미기록") : Happiness.Reasons[n.Reason],
+                ProblemSince = opposition != null ? opposition.Started : n == null ? 0 : n.Since,
+                Road = n == null ? L.T("주요 피해 도로 미기록") : n.Road, RiotAt = e.Riot ? now.Ticks : 0 };
             Draft.CasualtiesKnown = true;
             Draft.CasualtiesPartial = partial;
             ProtestDemands.Capture(Draft, city, now, partial);
@@ -111,9 +126,8 @@ namespace CivicPressure
         internal static void Observe(UnrestEvent e, CityView city, DateTime now)
         {
             if (!Available) return;
-            if (Draft == null) Begin(e, city, now, true);
+            if (Draft == null) Begin(e, city, now, true, null, null);
             ProtestDemands.Capture(Draft, city, now, true);
-            Draft.Manual |= e.Manual;
             if (e.Riot && Draft.RiotAt == 0) Draft.RiotAt = now.Ticks;
             Draft.Roads = e.RoadDamage;
         }

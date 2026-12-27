@@ -11,8 +11,12 @@ namespace CivicPressure
         internal static void Reset() { cursor = 1; Array.Clear(retryAt, 0, retryAt.Length);
             DevRiotPassage.Reset();
         }
+        // Fire engines, ambulances and patrol cars ask for a path as All while they respond to a call, and nothing else on the road does.
         internal static bool Emergency(VehicleInfo.VehicleCategory category)
-        { return category != VehicleInfo.VehicleCategory.None && (category & ~VehicleInfo.VehicleCategory.Emergency) == 0; }
+        {
+            return category == VehicleInfo.VehicleCategory.All ||
+                category != VehicleInfo.VehicleCategory.None && (category & ~VehicleInfo.VehicleCategory.Emergency) == 0;
+        }
         // Called from the path-finding thread: reads only the immutable published closure.
         internal static bool Holds(Closure c, ushort road, uint buildIndex)
         {
@@ -35,6 +39,12 @@ namespace CivicPressure
             return Holds(c, road, segment.m_buildIndex) && vehicle &&
                 (types & VehicleInfo.VehicleType.Car) != 0 && !Emergency(category) &&
                 (segment.m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted)) == NetSegment.Flags.Created;
+        }
+        // The search runs from the destination back to the car, so closing the car's own road leaves it without any path.
+        internal static bool StartsOn(ushort road, uint laneA, uint laneB)
+        {
+            NetLane[] lanes = Singleton<NetManager>.instance.m_lanes.m_buffer;
+            return (laneA != 0 && lanes[laneA].m_segment == road) || (laneB != 0 && lanes[laneB].m_segment == road);
         }
         internal static bool Exempt(Vehicle car)
         {

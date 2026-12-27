@@ -409,7 +409,7 @@ namespace CivicPressure
 
         private bool mapVisible { get { return UnrestSettings.MapMarkers; } set { UnrestSettings.SetMapMarkers(value); } }
         private bool visitorsVisible { get { return Features.VisitorMarkers; } set { UnrestSettings.SetVisitorMarkers(value); } }
-        private string mapStatus = "", visitorStatus = "";
+        private int mapShown, visitorsShown;
         private readonly UIButton[] mapPins = new UIButton[24];
         private readonly ComplaintMarker[] mapTargets = new ComplaintMarker[24];
         private readonly Rect[] occupiedPins = new Rect[24];
@@ -455,8 +455,22 @@ namespace CivicPressure
                 Stripe(mapPins[i], target.Office ? Paper.Blue : target.Severe ? Paper.Red : Paper.Ink);
                 mapPins[i].Show(); occupiedPins[occupied++] = box;
             }
-            mapStatus = markers.Length == 0 ? L.T("민원 지도: 표시할 현장이 없습니다. 집계 완료와 일반 민원을 확인하세요.") :
-                L.T("민원 지도: 표시 ") + occupied + " / " + markers.Length + (occupied == 0 ? L.T(" · 시점을 옮기거나 서류를 접어 가려진 현장을 확인하세요.") : "");
+            mapShown = occupied;
+        }
+
+        // Tooltips of the two switches; only an open sheet asks for them.
+        private string MapStatus()
+        {
+            int total = CivicSimulation.View.Markers.Length;
+            return total == 0 ? L.T("민원 지도: 표시할 현장이 없습니다. 집계 완료와 일반 민원을 확인하세요.") :
+                L.T("민원 지도: 표시 ") + mapShown + " / " + total + (mapShown == 0 ? L.T(" · 시점을 옮기거나 서류를 접어 가려진 현장을 확인하세요.") : "");
+        }
+
+        private string VisitorStatus()
+        {
+            int total = CivicVisits.Marks.Length;
+            return total == 0 ? L.T("방문자 표시: 지금 행정청으로 가는 주민이 없습니다.")
+                : L.T("방문자 표시: 화면 안 ") + visitorsShown + " / " + total + L.T("명 · 표식을 누르면 따라갑니다.");
         }
 
         private static void Stripe(UIButton pin, Color32 color)
@@ -475,13 +489,14 @@ namespace CivicPressure
         // (subscriber feedback 2026-09-18). Clicking one follows that resident with the camera.
         private void UpdateVisitors()
         {
+            VisitorMark[] marks = CivicVisits.Marks;
+            if (!visitorsVisible || marks.Length == 0) { foreach (UIButton pin in visitorPins) if (pin != null && pin.isVisible) pin.Hide(); return; }
             Camera camera = Camera.main;
-            VisitorMark[] marks = visitorsVisible ? CivicVisits.Marks : new VisitorMark[0];
             float w = 180 * Paper.Scale, h = 38 * Paper.Scale;
             int shown = 0;
             for (int i = 0; i < visitorPins.Length; i++)
             {
-                bool visible = visitorsVisible && camera != null && i < marks.Length;
+                bool visible = camera != null && i < marks.Length;
                 Vector3 spot = Vector3.zero;
                 InstanceID unused;
                 // Walking, riding (car or transit), or inside the office during a disturbance.
@@ -505,9 +520,7 @@ namespace CivicPressure
                 Stripe(visitorPins[i], marks[i].Kind == 0 ? Paper.Ink : marks[i].Kind == 1 ? Paper.Blue : Paper.Red);
                 visitorPins[i].Show(); shown++;
             }
-            if (!visitorsVisible) return;
-            visitorStatus = marks.Length == 0 ? L.T("방문자 표시: 지금 행정청으로 가는 주민이 없습니다.")
-                : L.T("방문자 표시: 화면 안 ") + shown + " / " + marks.Length + L.T("명 · 표식을 누르면 따라갑니다.");
+            visitorsShown = shown;
         }
 
         // Flavour only: why this resident says they came. Everyday errands differ between the city hall and a district office.

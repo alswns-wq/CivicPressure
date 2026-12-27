@@ -31,16 +31,16 @@ namespace CivicPressure
         internal bool Announced;
         internal string Announcement;
         internal int AnnouncedOrigin = -1, AnnouncedReason;
-        internal double AnnouncedHours;
+        internal double AnnouncedHours; internal long AnnouncedSince;
         internal string AnnouncedRoad = "";
         internal UnrestScene Scene;
         internal bool Manual, Elapsed, Resolved, Rebuilt;
+        internal bool FacilityOpposition;
         internal bool LocalStage;
         internal bool MeetingPending;
         internal long MeetingStamp;
         internal int Repairs;
         internal double RemainingHours;
-        internal double SuppressionMinutes;
         internal Vector3[] DevEscapeDoors;
         internal ushort PoliceVehicle;
         internal int PoliceCount;
@@ -75,8 +75,9 @@ namespace CivicPressure
         private static readonly System.Random Random = new System.Random();
         private static UnrestState state = new UnrestState();
         private static MarchSearch search;
+        private static Opposition oppositionSearch;
         private static MarchSearch onward;
-        private static ushort onwardRoad, onwardStart;
+        private static ushort onwardRoad, onwardStart; private static bool onwardReverse;
         private static uint onwardIndex;
         private static float onwardProgress;
         private static long nextOnward;
@@ -116,6 +117,11 @@ namespace CivicPressure
         }
 
         internal static bool ProtestsEnabled { get { return protestRate > 0; } }
+        // Whether a march from this area can ever start; a busy riot or a City Hall under repair only delays it.
+        internal static bool MarchPossible(CityView city, int region)
+        { return enabled && preserved == null && CivicRecords.Available && ProtestsEnabled && Region(city, region) != null && Region(city, region).Residents > 0; }
+        // The last car of the convoy gave up on the way: the "dispatched" line would stay up for good.
+        internal static void ConvoyLost() { message = L.T("출동한 경찰차가 남아 있지 않습니다. 다시 요청하세요."); }
         internal static void SetRates(double protest, double riot) { lock (Gate) { protestRate = protest; riotRate = riot; } }
         internal static void RequestMeeting(long stamp,bool accept) {
             lock(Gate) { if(state.Event==null || state.Event.Meeting!=2 || state.Event.LastDamage!=stamp)return; meetingTarget=state.Event;meetingAccept=accept; }
@@ -129,12 +135,28 @@ namespace CivicPressure
                 requestGeneration = generation; requestOrigin = origin; manualRequest = riot ? 2 : 1;
             }
         }
+
+        internal static void SearchForOpposition(CityView city, Opposition opposition)
+        {
+            lock (Gate)
+            {
+                if (!enabled || preserved != null || !CivicRecords.Available || !ProtestsEnabled ||
+                    state.Event != null || search != null || manualRequest != 0 || !city.CityHallOperating ||
+                    Region(city, opposition.Region) == null || Region(city, opposition.Region).Residents <= 0) return;
+                search = new MarchSearch(opposition.Region, FirstHall(city, opposition.Region, opposition.Riot), Random);
+                oppositionSearch = opposition;
+                riotSearch = opposition.Riot;
+            }
+        }
         internal static void Enable(bool available)
         {
             lock (Gate)
             {
                 enabled = available; previousTime = 0;
-                if (!available) closure = null;
+                if (!available) {
+                    closure = null;
+                    try { PoliceDeployment.Release(); } catch (Exception error) { Debug.LogWarning("[CivicPressure] Police cleanup: " + error.Message); }
+                }
                 if (!available) view = new UnrestView { Text = UnrestBootstrap.Problem == UnrestBootstrap.HarmonyMissing
                     ? L.T("시위 모듈 대기: Harmony 2 모드를 활성화하고 도시를 다시 불러오세요.")
                     : L.T("시위 모듈 중지: 게임이나 다른 모드와 맞지 않는 부분이 있습니다. output_log.txt에서 [CivicPressure]를 확인하세요.") };
@@ -145,7 +167,7 @@ namespace CivicPressure
             lock (Gate)
             {
                 ClearRecovery(); endRequested=null;
-                enabled = false; state = new UnrestState(); search = null; onward = null; nextOnward = 0; preserved = null;
+                enabled = false; state = new UnrestState(); search = null; oppositionSearch = null; onward = null; nextOnward = 0; preserved = null;
                 manualRequest = 0; manualSearch = false; riotSearch = false; meetingTarget=null;
                 previousTime = 0; nextDispatch = 0; policeTarget = 0; dispatch = false; repairs = 0;
                 policeVehicle = 0; policeStation = 0; passedRoad = 0; passedIndex = 0;
@@ -230,22 +252,35 @@ namespace CivicPressure
                 NetSegment[] roads = Singleton<NetManager>.instance.m_segments.m_buffer;
                 onwardRoad = road; onwardIndex = roads[road].m_buildIndex; onwardStart = node; onwardProgress = e.Progress;
                 ushort next = roads[road].m_startNode == node ? roads[road].m_endNode : roads[road].m_startNode;
-                onward = new MarchSearch(e.Origin, city.CityHallId, Random, next);
+                onwardReverse = false;
+                onward = new MarchSearch(e.Origin, city.CityHallId, Random, next, road);
                 message = L.T("구청 대응 종료 · 현재 위치에서 시청까지 경로 탐색 중");
             }
             onward.Step();
             if (!onward.Done) return;
             UnrestEvent result = onward.Result; onward = null;
+            NetSegment here = Singleton<NetManager>.instance.m_segments.m_buffer[onwardRoad];
+            ushort ahead = here.m_startNode == onwardStart ? here.m_endNode : here.m_startNode;
+            if (result == null && !onwardReverse && here.m_buildIndex == onwardIndex && UnrestRoads.Walkable(onwardRoad))
+            {
+                // City Hall lies only behind the crowd: turn round here instead of walking this road twice.
+                onwardReverse = true;
+                onward = new MarchSearch(e.Origin, city.CityHallId, Random, onwardStart, onwardRoad);
+                return;
+            }
             if (result == null || result.Hall != city.CityHallId || !UnrestRoads.Walkable(onwardRoad) ||
                 !CivicSimulation.Live(Singleton<BuildingManager>.instance.m_buildings.m_buffer[result.Hall]) ||
                 Singleton<BuildingManager>.instance.m_buildings.m_buffer[result.Hall].m_buildIndex != result.HallIndex ||
                 Singleton<NetManager>.instance.m_segments.m_buffer[onwardRoad].m_buildIndex != onwardIndex)
             { message = L.T("시청 이관 대기 · 연결 도로를 확인하세요."); nextOnward = (now.Ticks + GameClock.Hours(1)); return; }
             PoliceDeployment.Release(); policeVehicle = 0;
-            ushort[] route = new ushort[result.Roads.Length + 1]; uint[] indices = new uint[route.Length];
+            // Already on City Hall's road: that road is the whole route, walked towards its middle.
+            bool there = result.Roads[result.Roads.Length - 1] == onwardRoad, turn = there ? onwardProgress > .5f : onwardReverse;
+            int legs = there ? 0 : result.Roads.Length;
+            ushort[] route = new ushort[legs + 1]; uint[] indices = new uint[route.Length];
             route[0] = onwardRoad; indices[0] = onwardIndex;
-            Array.Copy(result.Roads, 0, route, 1, result.Roads.Length); Array.Copy(result.RoadIndices, 0, indices, 1, result.RoadIndices.Length);
-            e.Roads = route; e.RoadIndices = indices; e.StartNode = onwardStart; e.Leg = 0; e.Progress = onwardProgress;
+            Array.Copy(result.Roads, 0, route, 1, legs); Array.Copy(result.RoadIndices, 0, indices, 1, legs);
+            e.Roads = route; e.RoadIndices = indices; e.StartNode = turn ? ahead : onwardStart; e.Leg = 0; e.Progress = turn ? 1 - onwardProgress : onwardProgress;
             passedRoad = 0; passedIndex = 0;
             e.Hall = result.Hall; e.HallIndex = result.HallIndex; e.Arrived = false; e.Started = now.Ticks;
             message = L.T("구청에서 해결되지 않은 요구를 시청으로 전달합니다.");
@@ -262,16 +297,24 @@ namespace CivicPressure
                 catch (Exception error)
                 {
                     try { PoliceDeployment.Release(); } catch (Exception releaseError) { Debug.LogWarning("[CivicPressure] Police cleanup: " + releaseError.Message); }
-                    enabled = false; closure = null; search = null;
+                    enabled = false; closure = null; search = null; oppositionSearch = null;
+                    DevVehicleAssault.RequestClear(); // Wrecks wait for the riot to end, which nobody would notice any more.
                     view = new UnrestView { Text = L.T("시위 모듈 오류: 교통 통제를 해제했습니다. 로그를 확인하세요.") };
                     Debug.LogError("[CivicPressure] Unrest stopped; traffic controls released. " + error);
                 }
             }
         }
 
+        private static double OfficeHours(UnrestEvent e)
+        {
+            return Difficulty.OfficeHours * CivicRecords.Patience(e.Origin) * CivicRecords.WorkPatience() + DelegationMeeting.Bonus(e);
+        }
+
         private static void Step(CityView city, DateTime now)
         {
             if(city.All==null) {
+                // Patrol cars loaded at the scene must be claimed at once, or the game sends them home before the first census ends.
+                if (state.Event != null && state.Event.DeployedVehicle != 0) PoliceDeployment.Tick(state.Event, now);
                 view=new UnrestView {Text=L.T("도시 집계 후 저장된 사건·집회 예고를 확인합니다.")};
                 return;
             }
@@ -313,6 +356,8 @@ namespace CivicPressure
                     if (request == 2 && !e.Riot)
                     {
                         e.Riot = true; e.Manual = true; e.Started = now.Ticks; e.LastDamage = e.Riot ? (now.Ticks + GameClock.Hours(-2)) : now.Ticks;
+                        if (CivicRecords.Draft != null) CivicRecords.Draft.Manual = true;
+                        CivicStanding.Incident(true);
                         message = L.T("수동 폭동 전환 · 경찰 도착 후 진압하면 해산합니다.");
                         CivicChirper.Post(e, "escalation");
                     }
@@ -335,11 +380,20 @@ namespace CivicPressure
             if (e == null)
             {
                 closure = null;
-                bool rechecking = CivicComplaints.RecheckingNotice(CivicRecords.Notice);
-                if (CivicRecords.Notice != null && !rechecking && (!CivicRecords.Needed(CivicRecords.Notice, city) || !CivicComplaints.Ready(CivicRecords.Notice.Origin, now.Ticks) || protestRate <= 0))
+                if (oppositionSearch != null && (!ProtestsEnabled || !CivicStanding.OppositionPending(oppositionSearch)))
+                {
+                    search = null;
+                    oppositionSearch = null;
+                    riotSearch = false;
+                }
+                // Right after loading some harm is not measured yet, which must not read as an improvement.
+                bool recheckingNotice = CivicComplaints.Settling || CivicComplaints.RecheckingNotice(CivicRecords.Notice);
+                if (CivicRecords.Notice != null && (protestRate <= 0 || (!recheckingNotice &&
+                    (!CivicRecords.Needed(CivicRecords.Notice, city) || !CivicComplaints.Ready(CivicRecords.Notice.Origin, now.Ticks)))))
                 {
                     CivicChirper.PostText(CivicRecords.Notice.Area + L.T(" 집회 예고를 취소합니다. 생활 여건 개선 또는 발생 조건 변경이 확인되었습니다. #집회취소"));
-                    CivicRecords.Notice = null; if (!manualSearch) search = null;
+                    CivicRecords.Notice = null;
+                    if (!manualSearch && oppositionSearch == null) search = null;
                     state.NextEligible = (now.Ticks + GameClock.Hours(6)); message = L.T("집회 예고 취소");
                 }
                 if (search != null)
@@ -348,27 +402,40 @@ namespace CivicPressure
                     if (search.Done)
                     {
                         e = search.Result; search = null;
+                        Opposition opposition = oppositionSearch;
+                        oppositionSearch = null;
                         Building[] buildings = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
                         if (e != null && Region(city,e.Origin)!=null && city.CityHallOperating && CivicSimulation.Assignable(buildings[e.Hall]) && FirstHall(city, e.Origin, riotSearch) == e.Hall && buildings[e.Hall].m_buildIndex == e.HallIndex &&
-                            (manualSearch || (UnrestRules.CanProtest(Score(city, e.Origin)) && protestRate > 0 && CivicComplaints.Ready(e.Origin, now.Ticks))))
+                            (manualSearch || opposition != null || (UnrestRules.CanProtest(Score(city, e.Origin)) && protestRate > 0 && CivicComplaints.Ready(e.Origin, now.Ticks))))
                         {
-                            e.Manual = manualSearch; e.Riot = riotSearch;
-                            CivicRecords.Begin(e, city, now, false);
-                            CivicRecords.Notice = null;
+                            // The saved Manual flag also keeps the timed gathering independent of service complaints.
+                            e.Manual = manualSearch || opposition != null;
+                            e.Riot = riotSearch;
+                            CivicRecords.Begin(e, city, now, false, CivicRecords.Notice, opposition);
+                            if (opposition != null) opposition.NoticeDue = 0;
+                            else CivicRecords.Notice = null;
                             e.Started = now.Ticks; e.LastDamage = e.Riot ? (now.Ticks + GameClock.Hours(-2)) : now.Ticks; state.Event = e; repairs = 0; policeTarget = 0; policeVehicle = 0; nextDispatch = 0; passedRoad = 0; passedIndex = 0;
-                            message = e.Manual ? L.T("수동 발생") : L.T("시민들이 담당 행정청을 향해 행진합니다.");
+                            message = manualSearch ? L.T("수동 발생") : L.T("시민들이 담당 행정청을 향해 행진합니다.");
                             CivicStanding.Incident(e.Riot);
-                            Debug.Log("[CivicPressure] Protest started: origin=" + e.Origin + ", hall=" + e.Hall + ", roads=" + e.Roads.Length);
+                            Debug.Log("[CivicPressure] Protest started: origin=" + e.Origin + ", hall=" + e.Hall + ", roads=" + e.Roads.Length + ", riot=" + e.Riot);
                             if (!e.Riot && e.Hall != city.CityHallId) CivicChirper.PostText(Region(city, e.Origin).Name + L.T(" 주민 집회 행렬이 구청 방면으로 이동을 시작했습니다. 해당 구간 통행에 협조하여 주시기 바랍니다. #구청 #집회안내"));
                             else CivicChirper.Post(e, e.Riot ? "riot" : "protest");
                         }
-                        else { e = null; CivicRecords.Notice = null; message = L.T("행진 가능한 연결 도로 또는 발생 조건을 찾지 못했습니다."); state.NextEligible = (now.Ticks + GameClock.Hours(6)); }
+                        else
+                        {
+                            e = null;
+                            state.NextEligible = now.Ticks + GameClock.Hours(6);
+                            if (opposition != null) opposition.NoticeDue = state.NextEligible;
+                            else CivicRecords.Notice = null;
+                            message = L.T("행진 가능한 연결 도로 또는 발생 조건을 찾지 못했습니다.");
+                            Debug.Log("[CivicPressure] No march route or conditions: manual=" + manualSearch + ", riot=" + riotSearch);
+                        }
                         manualSearch = false; riotSearch = false;
                     }
                 }
                 else if (CivicRecords.Notice != null)
                 {
-                    if (!rechecking && now.Ticks >= CivicRecords.Notice.Due && city.CityHallOperating) search = new MarchSearch(CivicRecords.Notice.Origin, FirstHall(city, CivicRecords.Notice.Origin, false), Random);
+                    if (!recheckingNotice && now.Ticks >= CivicRecords.Notice.Due && city.CityHallOperating) search = new MarchSearch(CivicRecords.Notice.Origin, FirstHall(city, CivicRecords.Notice.Origin, false), Random);
                 }
                 else if (hourly && now.Ticks >= state.NextEligible && city.CityHallOperating && city.All != null && protestRate > 0 && CivicRecords.Available)
                 {
@@ -392,16 +459,16 @@ namespace CivicPressure
                     view = new UnrestView { Announced = CivicRecords.Notice != null, Announcement = CivicRecords.NoticeText(city, now), Text = search != null ? L.T("행진 경로 탐색 중…") :
                         message.Length > 0 ? message : L.T("활성 시위 없음 · 행복도 ‘나쁨’ 이하에서 발생합니다.") };
                     RallyNotice rally = CivicRecords.Notice;
-                    if (rally != null) { view.AnnouncedOrigin = rally.Origin; view.AnnouncedReason = rally.Reason; view.AnnouncedRoad = rally.Road; view.AnnouncedHours = Math.Max(0, (rally.Due - now.Ticks) / (double)GameClock.HourTicks); }
+                    if (rally != null) { view.AnnouncedOrigin = rally.Origin; view.AnnouncedReason = rally.Reason; view.AnnouncedRoad = rally.Road; view.AnnouncedSince = rally.Since; view.AnnouncedHours = Math.Max(0, (rally.Due - now.Ticks) / (double)GameClock.HourTicks); }
                     return;
                 }
             }
 
             ushort roadId;
             RegionView region = Region(city, e.Origin);
-            bool resolved = !e.Manual && ProtestDemands.Resolved(region);
+            bool resolved = !e.Manual && !CivicComplaints.Settling && ProtestDemands.Resolved(region);
             bool elapsed = now.Ticks - e.Started >= GameClock.Hours(48);
-            double officeHours = Difficulty.OfficeHours * CivicRecords.Patience(e.Origin) + DelegationMeeting.Bonus(e);
+            double officeHours = OfficeHours(e);
             bool localStage = !CurrentHall(e,city);
             long meetingDeadline=e.LastDamage+GameClock.Hours(officeHours);
             bool meetingLocal=localStage && TargetExists(e) && FirstHall(city,e.Origin,false)==e.Hall;
@@ -414,13 +481,14 @@ namespace CivicPressure
                 if(object.ReferenceEquals(meetingTarget,e) && DelegationMeeting.Decide(e,meetingLocal,now.Ticks,meetingDeadline,meetingAccept)) {
                     message=meetingAccept ? L.T("대표단 면담 수락 · 시청 행진을 3게임 시간 유예합니다.") : L.T("대표단 면담 거절 · 기존 시위 절차를 유지합니다.");
                     CivicChirper.PostComplaint(message, city, e.Origin);
-                    officeHours=Difficulty.OfficeHours*CivicRecords.Patience(e.Origin)+DelegationMeeting.Bonus(e);
+                    officeHours=OfficeHours(e);
                 }
                 meetingTarget=null;
             }
             bool transfer = localStage && (e.Riot || !TargetExists(e) || FirstHall(city, e.Origin, false) != e.Hall ||
                 (e.Arrived && now.Ticks - e.LastDamage >= GameClock.Hours(officeHours)));
-            if (transfer && (e.Riot || !resolved) && !e.Police) ContinueToCity(e, city, now);
+            // A convoy on its way settles the riot here; moving on would send it back.
+            if (transfer && (e.Riot || !resolved) && !e.Police && (!TargetExists(e) || !PoliceDeployment.Valid(e))) ContinueToCity(e, city, now);
             localStage = !CurrentHall(e,city);
             elapsed = now.Ticks - e.Started >= GameClock.Hours(48);
             if (localStage && !e.Riot && e.Arrived)
@@ -486,7 +554,9 @@ namespace CivicPressure
             DevCombatResult combat=DevCombatResult.Current;
             bool combatReady=DevCombatResult.Matches(combat,e.Started,e.DeployedVehicle);
             bool policeLost=combatReady && !combat.PoliceWon;
-            bool policeWon=combatReady && combat.PoliceWon;
+            // Without a road to stand on after a reload there is no fight to watch; police then settle it by time.
+            bool noFight=CrowdPreview.VisualsFailed || !routeValid && DevRoadCorridor.Last(e,position)==null;
+            bool policeWon=combatReady && combat.PoliceWon || noFight && UnrestRules.PoliceReady(e.Police,e.PoliceAt,now.Ticks);
             if (policeLost)
             {
                 PoliceDeployment.DevDefeat(e);
@@ -550,8 +620,8 @@ namespace CivicPressure
                 RouteValid = routeValid && recoverySearch==null,
                 DevRoad = routeValid ? DevRoadCorridor.Make(e, position) : DevRoadCorridor.Last(e, position),
                 PoliceVehicle = policeVehicle, PolicePosition = policePosition, PoliceCount = e.DeployedVehicle == 0 ? 0 : 1 + e.Support.Length,
-                SuppressionMinutes = e.Police ? Math.Max(0, 30 - (now.Ticks - e.PoliceAt) / (double)GameClock.MinuteTicks) : 30,
-                Manual = e.Manual, Elapsed = elapsed, Resolved = resolved, Rebuilt = RepairsComplete(e), Repairs = repairs, LocalStage = localStage,
+                Manual = e.Manual, FacilityOpposition = e.Manual && CivicRecords.Draft != null && !CivicRecords.Draft.Manual,
+                Elapsed = elapsed, Resolved = resolved, Rebuilt = RepairsComplete(e), Repairs = repairs, LocalStage = localStage,
                 RemainingHours = localStage && e.Arrived ? Math.Max(0, officeHours - (now.Ticks - e.LastDamage) / (double)GameClock.HourTicks) : Math.Max(0, 48 - (now.Ticks - e.Started) / (double)GameClock.HourTicks),
                 MeetingPending = e.Meeting==2 && localStage && !e.Riot, MeetingStamp=e.LastDamage,
                 DispatchStatus = e.Meeting==2 && !e.Riot ? L.T("대표단 면담 요청 · 수락하면 시청 행진 3게임 시간 유예") : message, Origin = originName, Stage = e.Riot ? (e.Police ? L.T("군중 대치 · 진압 중") : L.T("폭동 진행 중")) : localStage ? (e.Arrived ? L.T("구청 앞 농성 · 시청 이관까지 ") + Math.Max(0, officeHours - (now.Ticks - e.LastDamage) / (double)GameClock.HourTicks).ToString("0.0") + L.T("시간") : L.T("구청으로 행진 중")) : e.Arrived ? L.T("시청 앞 농성") : L.T("시청으로 행진 중"),

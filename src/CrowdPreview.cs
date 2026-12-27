@@ -10,6 +10,9 @@ namespace CivicPressure
         private readonly List<CrowdActor> people = new List<CrowdActor>();
         private readonly List<CitizenInfo> skins = new List<CitizenInfo>();
         private bool scanned, failed, positioned;
+        // The battle is decided by these actors: without them the riot falls back to the timed rule.
+        internal static volatile bool VisualsFailed;
+        public void Awake() { VisualsFailed = false; }
         private Vector3 center, lastPosition, direction = Vector3.forward;
         private float animationTime;
         private Quaternion devCrowdFacing;
@@ -136,7 +139,7 @@ namespace CivicPressure
             }
             catch (Exception error)
             {
-                failed = true;
+                failed = VisualsFailed = true;
                 foreach (CrowdActor actor in people) if (actor.Root != null) actor.Show(false);
                 ShowOfficers(false);
                 DevSuppressionReset();
@@ -157,7 +160,7 @@ namespace CivicPressure
                             " update_ms="+(devProfileTotal*ms).ToString("F2")+" motion_ms="+(devProfileMotion*ms).ToString("F2")+
                             " other_ms="+((devProfileTotal-devProfileMotion)*ms).ToString("F2")+
                             " visible="+devProfileVisible+"/"+devProfileFrames+" actors="+people.Count+" officers="+officers.Count+
-                            " (CrowdPreview CPU only; excludes render/GPU/assaults)");
+                            " (CrowdPreview CPU only; excludes render/GPU/assaults) "+DevRiotSuppression.Status);
                         devProfileFrames=devProfileVisible=0; devProfileTotal=devProfileMotion=0;
                     }
                 }

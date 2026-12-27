@@ -41,7 +41,7 @@ namespace CivicPressure
             int count=0;
             for(int i=1;i<cars.Length && count<maximum;i++) {
                 Vehicle car=cars[i];
-                if(Owns((ushort)i) || car.Info==null || !(car.Info.m_vehicleAI is PoliceCarAI) || car.m_transferSize!=0 || !stations.Contains(car.m_sourceBuilding)) continue;
+                if(Owns((ushort)i) || DevVehicleAssault.Attacked((ushort)i) || car.Info==null || !(car.Info.m_vehicleAI is PoliceCarAI) || car.m_transferSize!=0 || !stations.Contains(car.m_sourceBuilding)) continue;
                 if((car.m_flags & (Vehicle.Flags.Created|Vehicle.Flags.Spawned|Vehicle.Flags.Deleted|Vehicle.Flags.GoingBack|Vehicle.Flags.Emergency2))!=(Vehicle.Flags.Created|Vehicle.Flags.Spawned)) continue;
                 Building station=Singleton<BuildingManager>.instance.m_buildings.m_buffer[car.m_sourceBuilding];
                 if(!CivicSimulation.Live(station) || (station.m_flags & Building.Flags.Active)==0 || station.m_fireIntensity!=0) continue;
@@ -62,7 +62,7 @@ namespace CivicPressure
             byte district=Singleton<DistrictManager>.instance.GetDistrict(Destination);
             for(int i=1;i<cars.Length;i++) {
                 Vehicle car=cars[i];
-                if(Owns((ushort)i) || car.Info==null || !(car.Info.m_vehicleAI is PoliceCarAI) || car.m_sourceBuilding==0 || car.m_transferSize!=0) continue;
+                if(Owns((ushort)i) || DevVehicleAssault.Attacked((ushort)i) || car.Info==null || !(car.Info.m_vehicleAI is PoliceCarAI) || car.m_sourceBuilding==0 || car.m_transferSize!=0) continue;
                 if((car.m_flags & (Vehicle.Flags.Created|Vehicle.Flags.Spawned|Vehicle.Flags.Deleted|Vehicle.Flags.GoingBack|Vehicle.Flags.Emergency2))!=(Vehicle.Flags.Created|Vehicle.Flags.Spawned)) continue;
                 if(Singleton<DistrictManager>.instance.GetDistrict(car.GetLastFramePosition())!=district) continue;
                 if(!CivicSimulation.Live(Singleton<BuildingManager>.instance.m_buildings.m_buffer[car.m_sourceBuilding])) continue;
@@ -85,6 +85,7 @@ namespace CivicPressure
         private static readonly List<ushort> nearbyHospitals=new List<ushort>(), closeHospitals=new List<ushort>();
         private static readonly List<ushort> hospitalIds=new List<ushort>();
         private static uint hospitalFrame=uint.MaxValue;
+        private static uint nextMedicalCheck;
         private static uint medicalDispatchFrame=uint.MaxValue;
         private static readonly MethodInfo path=typeof(AmbulanceAI).GetMethod("StartPathFind",BindingFlags.NonPublic|BindingFlags.Instance,null,new Type[]{typeof(ushort),typeof(Vehicle).MakeByRefType()},null);
         internal static DevTreatment Request(long stamp,Vector3 position,bool dead)
@@ -143,7 +144,9 @@ namespace CivicPressure
                 }
             }
             // Bound native ambulance traffic and serve waiting injuries oldest first.
-            if((now&63)==0 && (medicalDispatchFrame==uint.MaxValue || now-medicalDispatchFrame>=192)) {
+            // The frame number jumps by 2 or 4 at higher speeds, so it may never be a multiple of 64.
+            if(now>=nextMedicalCheck && (medicalDispatchFrame==uint.MaxValue || now-medicalDispatchFrame>=192)) {
+                nextMedicalCheck=now+64;
                 int active=0; DevTreatment waiting=null;
                 foreach(DevTreatment c in cases) {
                     if(c.Vehicle!=0) active++;
@@ -208,7 +211,7 @@ namespace CivicPressure
         {
             foreach(DevTreatment c in cases) c.Cancelled=true;
             Backup=null; PoliceDeployment.DevArmedCars.Clear();
-            cases.Clear(); vehicles.Clear(); nearbyHospitals.Clear(); closeHospitals.Clear(); hospitalIds.Clear(); hospitalFrame=medicalDispatchFrame=uint.MaxValue;
+            cases.Clear(); vehicles.Clear(); nearbyHospitals.Clear(); closeHospitals.Clear(); hospitalIds.Clear(); hospitalFrame=medicalDispatchFrame=uint.MaxValue; nextMedicalCheck=0;
             lock(requests) requests.Clear();
         }
     }

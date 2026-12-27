@@ -108,6 +108,8 @@ namespace CivicPressure
         private ushort choice;
         private ushort wideChoice;
         private int candidates, wideCandidates;
+        private ushort farChoice;
+        private float farDistance;
         private readonly ushort fixedStart;
         private readonly ushort excludedRoad;
         internal bool Done;
@@ -145,13 +147,8 @@ namespace CivicPressure
                 Vector3 pos = net.m_nodes.m_buffer[node].m_position;
                 float distance = Vector3.Distance(pos, destination);
                 if (fixedStart != 0 && node == fixedStart) choice = node;
-                if (fixedStart == 0 && depth[node] > 0 && distance >= 150 && distance <= 2000 &&
-                    (origin < 0 || districts.GetDistrict(pos) == origin))
-                {
-                    if (random.Next(++candidates) == 0) choice = node;
-                    if (UnrestRules.PreferredStartRoad(net.m_segments.m_buffer[parentRoads[node]].Info.m_halfWidth) &&
-                        random.Next(++wideCandidates) == 0) wideChoice = node;
-                }
+                if (fixedStart == 0 && depth[node] > 0 && (origin < 0 || districts.GetDistrict(pos) == origin))
+                    Offer(node, distance, net.m_segments.m_buffer[parentRoads[node]].Info.m_halfWidth);
                 if (depth[node] >= 256) continue;
                 for (int slot = 0; slot < 8; slot++)
                 {
@@ -165,7 +162,7 @@ namespace CivicPressure
             }
             if (queue.Count != 0) return;
             Done = true;
-            if (fixedStart == 0 && wideChoice != 0) choice = wideChoice;
+            if (fixedStart == 0) choice = Start();
             if (choice == 0) return;
             List<ushort> route = new List<ushort>();
             ushort cursor = choice;
@@ -176,5 +173,20 @@ namespace CivicPressure
             Result = new UnrestEvent { Origin = origin, Hall = hall, HallIndex = hallIndex, StartNode = choice,
                 Roads = route.ToArray(), RoadIndices = indices };
         }
+
+        // Any node within walking range may start the march. A riot skips the district office, so a district whose every
+        // road is farther than that from City Hall starts at its nearest road instead of never starting.
+        private void Offer(ushort node, float distance, float halfWidth)
+        {
+            if (distance < 150) return;
+            if (distance > 2000)
+            {
+                if (farChoice == 0 || distance < farDistance) { farChoice = node; farDistance = distance; }
+                return;
+            }
+            if (random.Next(++candidates) == 0) choice = node;
+            if (UnrestRules.PreferredStartRoad(halfWidth) && random.Next(++wideCandidates) == 0) wideChoice = node;
+        }
+        private ushort Start() { return wideChoice != 0 ? wideChoice : choice != 0 ? choice : farChoice; }
     }
 }

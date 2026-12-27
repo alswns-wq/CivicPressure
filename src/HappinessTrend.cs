@@ -20,6 +20,7 @@ namespace CivicPressure
         internal static long Revision;
         internal static void ClockChanged() { if (preserved == null) Reset(); }
         internal static void Reset(){Revision++;foreach(List<TrendPoint> s in series)s.Clear();preserved=null;census=0;Error="";}
+        internal static void Dropped(int region){if(preserved==null){series[region+1].Clear();Revision++;}}
         internal static void Capture(CityView city,long now)
         {
             if(preserved!=null || city.All==null || city.CensusUpdatedUtc.Ticks==census)return;
@@ -39,7 +40,7 @@ namespace CivicPressure
         private static TrendPoint Point(RegionView r,long now)
         {
             TrendPoint p=new TrendPoint{Time=now,Score=r.Score};
-            for(int i=0;i<Happiness.Weights.Length;i++)p.Penalties[i]=Happiness.Penalty(i,r.Affected[i],r.Severe[i],r.Residents);
+            for(int i=0;i<Happiness.Weights.Length;i++)p.Penalties[i]=Happiness.Penalty(i,r.Affected,r.Severe,r.Residents);
             p.Penalties[Happiness.Weights.Length]=Happiness.AbandonmentPenalty(r.Abandoned,r.Buildings);return p;
         }
         private static void Add(List<TrendPoint> s,TrendPoint p)

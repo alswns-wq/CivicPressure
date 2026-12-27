@@ -252,6 +252,14 @@ namespace CivicPressure
             return kind == (int)FacilityKind.Airport || kind == (int)FacilityKind.Heliport ? AircraftRadius : OppositionRadius;
         }
         internal static bool Opposes(int kind, int homes) { return homes >= (kind == (int)FacilityKind.Siren ? SirenHomes : Net(kind) ? RoadHomes : OppositionHomes); }
+        // Whose residents object: the facility's own district, or the one with the most homes beside it when nobody lives there.
+        internal static int OppositionRegion(int own, bool populated, int[] homes)
+        {
+            if (populated) return own;
+            int best = own;
+            for (int i = 0; i < homes.Length; i++) if (homes[i] > 0 && (homes[best] == 0 || homes[i] > homes[best])) best = i;
+            return best;
+        }
         // Roads and railways: nets, not buildings.
         internal static bool Net(int kind) { return kind == (int)FacilityKind.Highway || kind == (int)FacilityKind.Railway; }
         internal static int CompensationCost(int kind, int homes) { int cost = CompensationCost(homes); return kind == (int)FacilityKind.Siren ? cost / 2 : cost; }

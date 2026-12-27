@@ -274,6 +274,13 @@ namespace CivicPressure
             }
             return true;
         }
+        private void DevCustody(DevCombatant officer,DevRoadRibbon road,DevPoliceUnitView[] units,UnrestView state,float delta)
+        {
+            int held=officer.Prisoner;
+            if(DevAssignEscort(officer,road,units) && DevEscort(officer,road,delta)) return;
+            // No car can take them away: send them home, or the same arrest repeats forever.
+            DevReleasePrisoner(officer,state); DevStartFlee(devRioters[held],state,held);
+        }
         private void DevJoinLine(int index,DevCombatant person,DevRoadRibbon road,float delta)
         {
             if(person.Target<0 || person.Target>=devPolice.Length) return;
@@ -286,7 +293,10 @@ namespace CivicPressure
             bool melee=person.Weapon==null && DevPoliceLineRules.Melee(index);
             float lateral=opponent.Side+(index%3-1)*(melee ? .65f : 1.2f);
             float speed=melee && Math.Abs(person.Station-opponent.Station)<6 ? 3.1f : 2.1f;
-            DevMoveSlot(person,road,opponent.Station+direction*gap,lateral,delta*speed);
+            float station=opponent.Station+direction*gap;
+            // Keeping their distance let them back away from the arrest team all the way down the route.
+            if(devArrestTargets[index] && Math.Abs(person.Station-opponent.Station)<gap) station=person.Station;
+            DevMoveSlot(person,road,station,lateral,delta*speed);
             person.Aim=opponent.Position;
         }
         private void DevAnchorBarricade(DevRoadRibbon road)
