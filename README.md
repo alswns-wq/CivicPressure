@@ -4,13 +4,13 @@ A Cities: Skylines 1 mod that turns city problems into citizen complaints, admin
 
 ## Current status / 현재 상태
 
-**Latest version: 0.6.9-3, new interface.** Complaints, objections and suggestions, protests and riots, and administration are now tabs at the side of the screen that open as files. Protests and riots are drawn on a small map of your city's real streets. The [0.6.9-3 files](release/0.6.9-3/) are here, with the full [change notes](release/0.6.9-3/change-notes-en.txt). Steam Workshop updates are published separately.
+**Latest version: 0.6.9-4, riot and complaint fixes.** Riots now start in the district you pick and end once nobody at the scene is resisting. Fire coverage, school and recurring complaints are counted correctly. Job complaints show job seekers and openings by education. The [0.6.9-4 files](release/0.6.9-4/) are here, with the full [change notes](release/0.6.9-4/change-notes-en.txt). Steam Workshop updates are published separately.
 
-City Council is under development in a separate local version and has not been released. The source in this repository is for 0.6.9-3.
+City Council is under development in a separate local version and has not been released. The source in this repository is for 0.6.9-4.
 
-**최신 버전: 0.6.9-3, 화면 개편.** 민원, 반대·건의, 시위·폭동, 도시 행정 화면이 화면 옆 탭으로 바뀌었고, 누르면 서류처럼 펼쳐집니다. 시위와 폭동은 내 도시의 실제 도로로 그린 약도에 표시됩니다. [0.6.9-3 배포 파일](release/0.6.9-3/)과 [변경 내역](release/0.6.9-3/change-notes-ko.txt)을 여기서 볼 수 있습니다. Steam 창작마당 업데이트는 따로 게시합니다.
+**최신 버전: 0.6.9-4, 폭동·민원 오류 수정.** 폭동이 고른 구에서 바로 시작되고, 현장에 저항하는 사람이 없으면 끝납니다. 소방 범위와 학교 미배정, 재발 민원의 집계를 바로잡았습니다. 일자리 민원에는 학력별 구직자와 빈자리가 나옵니다. [0.6.9-4 배포 파일](release/0.6.9-4/)과 [변경 내역](release/0.6.9-4/change-notes-ko.txt)을 여기서 볼 수 있습니다. Steam 창작마당 업데이트는 따로 게시합니다.
 
-시의회는 별도의 로컬 개발본에서 개발 중이며 아직 출시되지 않았습니다. 이 저장소의 소스는 0.6.9-3 버전입니다.
+시의회는 별도의 로컬 개발본에서 개발 중이며 아직 출시되지 않았습니다. 이 저장소의 소스는 0.6.9-4 버전입니다.
 
 ## Features
 
