@@ -17,7 +17,7 @@ City Council is under development in a separate local version and has not been r
 - Citizen complaints based on city conditions, with City Hall and district offices.
 - Citizen visits, facility opposition, administrative reviews and district trust.
 - Protests, riots, vehicle attacks and police responses.
-- Support for Korean, English, Simplified Chinese, Japanese and Spanish.
+- Support for Korean, English, Simplified Chinese, Japanese and Spanish, plus a community French translation.
 
 ## Installation
 
