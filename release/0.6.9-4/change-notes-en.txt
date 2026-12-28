@@ -24,6 +24,7 @@
 [*]New cities no longer get public transport or park complaints before those services are unlocked.
 [*]Missed complaint deadlines now count in the city review even in districts without an office.
 [*]Highways are now orange on the street map.
+[*]Fixed the Unified UI toolbar icon looking blurry on high-resolution screens.
 [*]Fixed the List, Previous and Next buttons disappearing after you answered a complaint.
 [/list]
 Existing cities keep working as before. The only save change is a new entry that stores excessive-force complaints.
