@@ -31,14 +31,14 @@ namespace CivicPressure
             return (moving && travel.sqrMagnitude>.00000001f ? travel : aim).normalized;
         }
         internal static float Interval(float distanceSquared) { return distanceSquared <= 250 * 250 ? 0 : 1f / 15f; }
-        internal static float BoneInterval(float distanceSquared)
-        { return distanceSquared<=60*60 ? 1f/20 : distanceSquared<=250*250 ? 1f/12 : 1f/5; }
-        internal static float PoseBlend(float age,float interval)
-        { return interval<=0 ? 1 : Math.Max(0,Math.Min(1,age/interval)); }
-        internal static float NextBone(float now,float deadline,float interval)
+        internal static float ClipRate(float measured) { return measured>=.02f && measured<=20 ? measured : 1; }
+        // About 24 poses per second of a clip; a long idle needs fewer.
+        internal static int ClipPoses(float rate) { return Math.Max(8,Math.Min(48,(int)Math.Ceiling(24/rate))); }
+        internal static int ClipPose(float phase,int count,out int next,out float blend)
         {
-            float next=deadline+(float)(Math.Floor(Math.Max(0,now-deadline)/interval)+1)*interval;
-            return next>now ? next : now+interval; // Float rounding at an exact tick must not replay it.
+            float at=phase*count; int pose=Math.Min(count-1,(int)at);
+            next=(pose+1)%count; blend=at-pose;
+            return pose;
         }
         // Presentation only: personal pauses, wind-up and follow-through. No allocations or simulation writes.
         internal static float Gesture(int index,float time)

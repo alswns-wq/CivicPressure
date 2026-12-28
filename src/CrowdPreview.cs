@@ -38,9 +38,9 @@ namespace CivicPressure
             {
                 UnrestView state = CivicUnrest.View;
 #if DEV
-                if(state.Active && state.Riot) {
+                if(state.Active) {
                     profileStart=System.Diagnostics.Stopwatch.GetTimestamp();
-                    if(devProfileFrames==0) devProfileAt=Time.realtimeSinceStartup;
+                    if(devProfileFrames==0) { devProfileAt=Time.realtimeSinceStartup; CrowdActor.BoneTicks=0; CrowdClip.Evaluations=0; }
                 } else { devProfileFrames=devProfileVisible=0; devProfileTotal=devProfileMotion=0; }
 #endif
                 if (!state.Active) { riotSeeded=false; DevSuppressionReset(); DevStopAudio(); DevResetProtest(); }
@@ -159,6 +159,7 @@ namespace CivicPressure
                         Debug.Log("[CivicPressure] DEV crowd perf: fps="+(devProfileFrames/elapsed).ToString("F1")+
                             " update_ms="+(devProfileTotal*ms).ToString("F2")+" motion_ms="+(devProfileMotion*ms).ToString("F2")+
                             " other_ms="+((devProfileTotal-devProfileMotion)*ms).ToString("F2")+
+                            " bones_ms="+(CrowdActor.BoneTicks*ms).ToString("F2")+" new_poses_per_frame="+(CrowdClip.Evaluations/(float)devProfileFrames).ToString("F1")+
                             " visible="+devProfileVisible+"/"+devProfileFrames+" actors="+people.Count+" officers="+officers.Count+
                             " (CrowdPreview CPU only; excludes render/GPU/assaults) "+DevRiotSuppression.Status);
                         devProfileFrames=devProfileVisible=0; devProfileTotal=devProfileMotion=0;
@@ -235,6 +236,7 @@ namespace CivicPressure
             DevResetRiotCrowd();
             foreach (CrowdActor actor in people) actor.Dispose();
             foreach (CrowdActor officer in officers) officer.Dispose();
+            CrowdClip.Forget();
         }
     }
 }

@@ -4,11 +4,11 @@ A Cities: Skylines 1 mod that turns city problems into citizen complaints, admin
 
 ## Current status / 현재 상태
 
-**Latest version: 0.6.9-4, riot and complaint fixes.** Riots now start in the district you pick and end once nobody at the scene is resisting. Fire coverage, school and recurring complaints are counted correctly. Job complaints show job seekers and openings by education. The [0.6.9-4 files](release/0.6.9-4/) are here, with the full [change notes](release/0.6.9-4/change-notes-en.txt). Steam Workshop updates are published separately.
+**Latest version: 0.6.9-4, riot and complaint fixes.** Riots now start in the district you pick and end once nobody at the scene is resisting. Rioters build barricades when police call for armed support, and marches cross bridges that have sidewalks. Fire coverage, school and recurring complaints are counted correctly. Job complaints show job seekers and openings by education. The [0.6.9-4 files](release/0.6.9-4/) are here, with the full [change notes](release/0.6.9-4/change-notes-en.txt). Steam Workshop updates are published separately.
 
 City Council is under development in a separate local version and has not been released. The source in this repository is for 0.6.9-4.
 
-**최신 버전: 0.6.9-4, 폭동·민원 오류 수정.** 폭동이 고른 구에서 바로 시작되고, 현장에 저항하는 사람이 없으면 끝납니다. 소방 범위와 학교 미배정, 재발 민원의 집계를 바로잡았습니다. 일자리 민원에는 학력별 구직자와 빈자리가 나옵니다. [0.6.9-4 배포 파일](release/0.6.9-4/)과 [변경 내역](release/0.6.9-4/change-notes-ko.txt)을 여기서 볼 수 있습니다. Steam 창작마당 업데이트는 따로 게시합니다.
+**최신 버전: 0.6.9-4, 폭동·민원 오류 수정.** 폭동이 고른 구에서 바로 시작되고, 현장에 저항하는 사람이 없으면 끝납니다. 경찰이 무장 지원을 요청하면 폭동대가 바리케이드를 쌓고, 행렬은 인도가 있는 다리를 건넙니다. 소방 범위와 학교 미배정, 재발 민원의 집계를 바로잡았습니다. 일자리 민원에는 학력별 구직자와 빈자리가 나옵니다. [0.6.9-4 배포 파일](release/0.6.9-4/)과 [변경 내역](release/0.6.9-4/change-notes-ko.txt)을 여기서 볼 수 있습니다. Steam 창작마당 업데이트는 따로 게시합니다.
 
 시의회는 별도의 로컬 개발본에서 개발 중이며 아직 출시되지 않았습니다. 이 저장소의 소스는 0.6.9-4 버전입니다.
 

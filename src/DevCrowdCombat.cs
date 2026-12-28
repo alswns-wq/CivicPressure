@@ -42,7 +42,7 @@ namespace CivicPressure
         internal Vector3 Travel;
         internal Vector3[] MotionRoute;
         internal float Station, Side;
-        internal int Line, LineSlot, Target=-1;
+        internal int Line, LineSlot, Target=-1, BuildSlot=-1;
         internal bool Moving;
         internal float ReactionAt=-100, FallAt=-100;
         internal bool ReactionHit;
@@ -95,7 +95,7 @@ namespace CivicPressure
         internal static bool DevNeedsBackup(int wounded,int total) { return total>0 && wounded*2>total; }
         private readonly List<GameObject> devBarricades=new List<GameObject>();
         private readonly List<Material> devBattleMaterials=new List<Material>();
-        private readonly GameObject[] devProjectiles=new GameObject[25];
+        private readonly GameObject[] devProjectiles=new GameObject[25+88];
         private bool DevCombatUnavailable(int index)
         { return devRioters[index]!=null && (devRioters[index].Dead || devRioters[index].Gone || devRioters[index].Fleeing || devRioters[index].Detained || DevCombatRules.Down(devBattleClock,devRioters[index].DownUntil)); }
         private bool DevCombatControls(int index)
@@ -113,7 +113,7 @@ namespace CivicPressure
             DevCombatResult.Requested=null;
 #endif
             foreach(GameObject item in devBarricades) if(item!=null) Destroy(item); devBarricades.Clear();
-            foreach(GameObject item in devProjectiles) if(item!=null) Destroy(item); Array.Clear(devProjectiles,0,25);
+            foreach(GameObject item in devProjectiles) if(item!=null) Destroy(item); Array.Clear(devProjectiles,0,devProjectiles.Length);
             foreach(Material material in devBattleMaterials) if(material!=null) Destroy(material); devBattleMaterials.Clear();
         }
         private void DevCombatTick(UnrestView state,float delta)
@@ -229,9 +229,10 @@ namespace CivicPressure
                     DevCombatant rioter=devRioters[target]; float distance=Vector3.Distance(officer.Position,rioter.Position);
                     int weapon=DevPoliceLineRules.Weapon(distance); if(weapon==0) continue;
                     if(officer.ArrestTeam && weapon!=1) continue;
+                    if(weapon==2 && DevBatterBarricade(officer,i)) continue;
                     officer.Action=weapon; officer.ActionAt=devBattleClock; officer.Aim=rioter.Position;
                     officer.NextAttack=devBattleClock+(officer.Action==1 ? 1.8f : 3.2f)+i%3*.2f;
-                    bool hit=devBattleRandom.NextDouble()<(officer.Action==1 ? .8 : .65);
+                    bool hit=devBattleRandom.NextDouble()<(officer.Action==1 ? .8 : .65)*(1-DevCover(officer,rioter,road));
                     if(weapon==2 || hit) DevPoliceSound(officer.Position,weapon==2,officer.Armed);
                     rioter.ReactionAt=devBattleClock; rioter.ReactionHit=hit;
                     if(hit) {
@@ -246,12 +247,14 @@ namespace CivicPressure
                     }
                 }
                 for(int i=0;i<88;i++) {
-                    DevCombatant rioter=devRioters[i]; if(rioter==null || rioter.Dead || rioter.Gone || rioter.Detained || rioter.Fleeing || rioter.Pickup!=null || devRiotBorrowed[i] || DevCombatRules.Down(devBattleClock,rioter.DownUntil) || devBattleClock<rioter.NextAttack) continue;
+                    DevCombatant rioter=devRioters[i]; if(rioter==null || rioter.Dead || rioter.Gone || rioter.Detained || rioter.Fleeing || rioter.Pickup!=null || rioter.BuildSlot>=0 || devRiotBorrowed[i] || DevCombatRules.Down(devBattleClock,rioter.DownUntil) || devBattleClock<rioter.NextAttack) continue;
                     int target=rioter.Target;
                     if(target<0 || target>=devPolice.Length || devPolice[target]==null || devPolice[target].Dead || devPolice[target].Gone || devPolice[target].Hits>=devPolice[target].Limit) continue;
                     DevCombatant officer=devPolice[target]; float distance=Vector3.Distance(rioter.Position,officer.Position);
                     bool gun=rioter.Weapon!=null;
-                    int action=DevPoliceLineRules.RiotWeapon(i,gun,distance); if(action==0) continue;
+                    int action=DevPoliceLineRules.RiotWeapon(i,gun,distance);
+                    if(action==0 && !gun && distance<=16 && devLines[officer.Line].Wall.Shelters) action=2;
+                    if(action==0) continue;
                     rioter.Aim=officer.Position; rioter.Action=action; rioter.ActionAt=devBattleClock;
                     rioter.NextAttack=devBattleClock+DevPoliceLineRules.RiotInterval(i,action);
                     bool gas=devGrenadeThrown && devBattleClock<devThrowTime+9 && (rioter.Position-devGasLanding).sqrMagnitude<64;
@@ -288,7 +291,7 @@ namespace CivicPressure
                 DevMakeBarricade(road);
                 if(devBattleClock>=devEndAt && devSuppressing) DevPublishCombat(false);
             }
-            DevRiotSuppression.Status="[DEV 진압] 경찰 "+alive+"명 · 저항 "+resisting+"명 · 대피 "+fleeing+"명";
+            DevRiotSuppression.Status="[DEV 진압] 경찰 "+alive+"명 · 저항 "+resisting+"명 · 대피 "+fleeing+"명"+DevBarricadeStatus();
         }
         private void DevSyncPolice(DevPoliceUnitView[] arrived,DevRoadRibbon road)
         {
@@ -378,18 +381,19 @@ namespace CivicPressure
         private void DevCloseWonCombat() { if(devBattleOutcome>0 && devBattleClock>=devEndAt) DevPublishCombat(true); }
         private void DevPublishCombat(bool policeWon)
         { DevCombatResult.Current=new DevCombatResult { Stamp=devRiotStamp,Lead=devBattleLead,PoliceWon=policeWon }; }
-        private static Vector3 DevVisualOffset(DevCombatant person,DevRoadRibbon road,Quaternion facing,DevCombatMotion pose)
+        private Vector3 DevVisualOffset(DevCombatant person,DevRoadRibbon road,Quaternion facing,DevCombatMotion pose)
         {
-            if(road==null || (pose.Forward==0 && pose.Side==0)) return person.Position;
+            Vector3 climb=Vector3.up*DevClimb(person,road);
+            if(road==null || (pose.Forward==0 && pose.Side==0)) return person.Position+climb;
             DevLocate(person,road); Vector3 forward;
             road.At(person.Station,person.Side,out forward);
             Vector3 offset=facing*new Vector3(pose.Side,0,pose.Forward);
-            return road.At(person.Station+Vector3.Dot(offset,forward),person.Side+Vector3.Dot(offset,new Vector3(forward.z,0,-forward.x)),out forward);
+            return road.At(person.Station+Vector3.Dot(offset,forward),person.Side+Vector3.Dot(offset,new Vector3(forward.z,0,-forward.x)),out forward)+climb;
         }
         private bool DevSuppressionPolice(float delta)
         {
             if(!devSuppressing) return false;
-            DevShowLines(devCombatRoad);
+            DevShowLines(devCombatRoad); DevShowBarricades(devCombatRoad,delta);
             for(int i=0;i<officers.Count;i++) {
                 DevCombatant person=devPolice[i]; CrowdActor actor=officers[i];
                 if(person!=null) DevProjectile(i%25,person,devBattleClock-person.ActionAt);
@@ -421,7 +425,7 @@ namespace CivicPressure
         private void DevSuppressionCrowd(int index,CrowdActor actor,Quaternion facing,float delta)
         {
             DevCombatant person=devRioters[index]; if(person==null) { actor.SetPlacardVisible(true); return; }
-            if(person.Action==2) DevProjectile(5+index%20,person,devBattleClock-person.ActionAt);
+            if(person.Action==2) DevProjectile(25+index,person,devBattleClock-person.ActionAt);
             bool visible=!person.Dead && !person.Gone && CrowdActor.InView(person.Position);
             actor.Show(visible); if(!visible) return;
             if(!DevCombatControls(index)) return;
@@ -444,12 +448,14 @@ namespace CivicPressure
             if(down || person.Dead) actor.CasualtyPose(facing,person.Dead,motion.Fall,devBattleClock);
             actor.CasualtyMark(person.Dead ? 2 : down ? 1 : 0,person.Position);
             bool gun=person.Weapon!=null && !down && !person.Fleeing;
-            bool plank=!gun && !down && !person.Fleeing && motion.Brace<=.05f &&
-                ((DevPoliceLineRules.Melee(index) && devBattleOutcome==0 && person.Action!=3) || (person.Action==1 && action<1));
+            bool building=person.BuildSlot>=0 && !gun && !down && !person.Fleeing && devBattleOutcome==0 && person.Action!=3, bringing=building && !DevBarricade.Fetching(devBattleClock,person.BuildSlot);
+            bool plank=!gun && !down && !person.Fleeing && motion.Brace<=.05f && (building ? bringing && person.Moving :
+                (DevPoliceLineRules.Melee(index) && devBattleOutcome==0 && person.Action!=3 && person.Action!=2) || (person.Action==1 && action<1));
             actor.CombatWeapon(facing,gun,plank,!gun && !down && !person.Fleeing && motion.Brace<=.05f && person.Action==2 && action<1,
                 (gun && person.Action!=5) || (plank && person.Action!=1) ? 2 : action);
             if(gun) actor.SetLiveAmmo(person.Weapon.Live);
             if(person.Pickup!=null && person.Pickup.PickupTime>0) actor.MedicalPose(facing,person.Pickup.PickupTime);
+            if(bringing && !person.Moving && motion.Brace<=.05f) actor.MedicalPose(facing,devBattleClock);
             if(!down && person.Action==3 && action<1) actor.Cower(facing,1);
         }
         private GameObject DevProp(string name,Vector3 scale,Color color,PrimitiveType type)
@@ -469,7 +475,7 @@ namespace CivicPressure
         }
         private void DevMakeBarricade(DevRoadRibbon road)
         {
-            if(devBarricades.Count>0) return;
+            if(devBarricades.Count>0 || devLines[0].Wall.Placed || devLines[1].Wall.Placed) return;
             DevAnchorBarricade(road);
             // Existing wrecks remain where they stopped; only loose wooden barriers are added.
             for(int i=0;i<5;i++) {

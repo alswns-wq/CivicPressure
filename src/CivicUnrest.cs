@@ -240,6 +240,14 @@ namespace CivicPressure
             return !riot && origin > 0 && region != null && region.OfficeId != 0 && !region.OfficeTransferred ? region.OfficeId : city.CityHallId;
         }
 
+        // A riot heads for City Hall, but bridges and highways can cut its district off on foot.
+        // It then starts on the way to the district office, where that district's protests go. Zero: nowhere else to try.
+        private static ushort SecondHall(CityView city, MarchSearch failed)
+        {
+            ushort office = FirstHall(city, failed.origin, false);
+            return failed.Result == null && office != failed.hall ? office : (ushort)0;
+        }
+
         private static void ContinueToCity(UnrestEvent e, CityView city, DateTime now)
         {
             if (!city.CityHallOperating || now.Ticks < nextOnward) return;
@@ -399,13 +407,16 @@ namespace CivicPressure
                 if (search != null)
                 {
                     search.Step();
+                    ushort second = search.Done && riotSearch ? SecondHall(city, search) : (ushort)0;
+                    if (second != 0) search = new MarchSearch(search.origin, second, Random);
                     if (search.Done)
                     {
+                        int failedOrigin = search.origin; ushort failedHall = search.hall;
                         e = search.Result; search = null;
                         Opposition opposition = oppositionSearch;
                         oppositionSearch = null;
                         Building[] buildings = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
-                        if (e != null && Region(city,e.Origin)!=null && city.CityHallOperating && CivicSimulation.Assignable(buildings[e.Hall]) && FirstHall(city, e.Origin, riotSearch) == e.Hall && buildings[e.Hall].m_buildIndex == e.HallIndex &&
+                        if (e != null && Region(city,e.Origin)!=null && city.CityHallOperating && CivicSimulation.Assignable(buildings[e.Hall]) && (FirstHall(city, e.Origin, riotSearch) == e.Hall || FirstHall(city, e.Origin, false) == e.Hall) && buildings[e.Hall].m_buildIndex == e.HallIndex &&
                             (manualSearch || opposition != null || (UnrestRules.CanProtest(Score(city, e.Origin)) && protestRate > 0 && CivicComplaints.Ready(e.Origin, now.Ticks))))
                         {
                             // The saved Manual flag also keeps the timed gathering independent of service complaints.
@@ -428,7 +439,7 @@ namespace CivicPressure
                             if (opposition != null) opposition.NoticeDue = state.NextEligible;
                             else CivicRecords.Notice = null;
                             message = L.T("행진 가능한 연결 도로 또는 발생 조건을 찾지 못했습니다.");
-                            Debug.Log("[CivicPressure] No march route or conditions: manual=" + manualSearch + ", riot=" + riotSearch);
+                            Debug.Log("[CivicPressure] No march route or conditions: origin=" + failedOrigin + ", hall=" + failedHall + ", manual=" + manualSearch + ", riot=" + riotSearch);
                         }
                         manualSearch = false; riotSearch = false;
                     }
@@ -918,7 +929,7 @@ namespace CivicPressure
         {
             if (!e.Riot || e.Police || e.RoadDamage >= 8 || !UnrestRules.DamageRoad(Random.NextDouble())) return;
             NetSegment[] roads = Singleton<NetManager>.instance.m_segments.m_buffer;
-            if (id == 0 || id >= roads.Length || !UnrestRoads.Walkable(id) || roads[id].m_buildIndex != buildIndex) return;
+            if (id == 0 || id >= roads.Length || !UnrestRoads.Ground(id) || roads[id].m_buildIndex != buildIndex) return;
             if (roads[id].Info.m_netAI.CollapseSegment(id, ref roads[id], null, false))
             { e.RoadDamage++; Debug.Log("[CivicPressure] Riot passed road damaged: " + id); }
         }

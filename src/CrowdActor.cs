@@ -5,6 +5,81 @@ using UnityEngine;
 
 namespace CivicPressure
 {
+    // The animator costs about 0.3 ms per person and evaluation. People in the same model and clip repeat the same poses,
+    // so each pose is evaluated once, by whoever needs it first, and shared.
+    internal sealed class CrowdClip
+    {
+        internal const int Idle=0, Walk=1, Run=2;
+        private const int Budget=12; // New poses per frame.
+        private static readonly float[] speeds={ 0, 1.6f, 3.8f };
+        private static readonly Dictionary<int,CrowdClip[]> models=new Dictionary<int,CrowdClip[]>();
+        private static int frame=-1, spent;
+        private int state, kind;
+        internal float Rate; // Cycles per second.
+        internal Quaternion[][] Turns;
+        internal Vector3[][] Places;
+#if DEV
+        internal static int Evaluations;
+#endif
+        internal static void Forget() { models.Clear(); }
+        internal static CrowdClip[] Of(int model)
+        {
+            CrowdClip[] clips;
+            if(!models.TryGetValue(model,out clips)) models[model]=clips=new CrowdClip[speeds.Length];
+            return clips;
+        }
+        private static bool Afford(int cost)
+        {
+            if(frame!=Time.frameCount) { frame=Time.frameCount; spent=0; }
+            if(spent>=Budget) return false;
+            spent+=cost;
+#if DEV
+            Evaluations+=cost;
+#endif
+            return true;
+        }
+        private static void Enter(Animator animator,int kind)
+        {
+            CitizenManager manager=Singleton<CitizenManager>.instance;
+            animator.SetInteger(manager.ID_State,(int)CitizenInfo.AnimationState.Default);
+            animator.SetFloat(manager.ID_Speed,speeds[kind]);
+        }
+        // Null while this frame's budget is spent.
+        internal static CrowdClip Open(CrowdClip[] clips,int kind,Animator animator)
+        {
+            if(clips[kind]!=null || !Afford(Budget)) return clips[kind];
+            // Let the controller settle on its own state for this speed, as it does for the game's citizens.
+            CitizenManager manager=Singleton<CitizenManager>.instance;
+            int start=kind==Idle ? manager.ID_idle : manager.ID_walk_0;
+            Enter(animator,kind);
+            if(animator.HasState(0,start)) animator.Play(start,0,0);
+            for(int i=0;i<12;i++) animator.Update(.2f);
+            CrowdClip clip=new CrowdClip(); clip.kind=kind;
+            clip.state=animator.GetCurrentAnimatorStateInfo(0).fullPathHash;
+            animator.Play(clip.state,0,0); animator.Update(0);
+            float before=animator.GetCurrentAnimatorStateInfo(0).normalizedTime;
+            animator.Update(.1f);
+            clip.Rate=DevVisualMotion.ClipRate((animator.GetCurrentAnimatorStateInfo(0).normalizedTime-before)/.1f);
+            int poses=DevVisualMotion.ClipPoses(clip.Rate);
+            clip.Turns=new Quaternion[poses][]; clip.Places=new Vector3[poses][];
+#if DEV
+            Debug.Log("[CivicPressure] Crowd clip: "+animator.name+" kind="+kind+" cycles_per_second="+clip.Rate.ToString("F2")+" poses="+poses);
+#endif
+            return clips[kind]=clip;
+        }
+        internal bool Has(int pose,Animator animator,Transform[] bones)
+        {
+            if(Turns[pose]!=null) return true;
+            if(!Afford(1)) return false;
+            Enter(animator,kind);
+            animator.Play(state,0,(float)pose/Turns.Length); animator.Update(0);
+            Quaternion[] turns=new Quaternion[bones.Length]; Vector3[] places=new Vector3[bones.Length];
+            for(int i=0;i<bones.Length;i++) { turns[i]=bones[i].localRotation; places[i]=bones[i].localPosition; }
+            Turns[pose]=turns; Places[pose]=places;
+            return true;
+        }
+    }
+
     // Visual-only skeleton: no prefab components, CitizenAI, colliders or game-buffer writes.
     internal sealed class CrowdActor
     {
@@ -15,7 +90,6 @@ namespace CivicPressure
         private Transform fallbackArm, fallbackLeftLeg, fallbackRightLeg;
         private Material board;
         private readonly List<Material> owned = new List<Material>();
-        private int walkingState = -1;
         private float gait;
         private bool combatFacingReady;
         private Quaternion combatFacing;
@@ -48,12 +122,17 @@ namespace CivicPressure
         private Material launcherAccent;
         internal void SetLiveAmmo(bool live) { if(launcherAccent!=null) launcherAccent.color=live ? new Color(.12f,.14f,.16f) : new Color(1f,.32f,.025f); }
         private Transform rightFoot, leftFoot;
-        private float devNextBone,devBoneDelta;
+        private int model;
+        private CrowdClip[] clips;
         private Transform[] poseBones;
-        private Vector3[] poseFromPositions,poseToPositions;
-        private Quaternion[] poseFromRotations,poseToRotations;
+        private Quaternion[] shownTurns, leftTurns;
+        private Vector3[] shownPlaces, leftPlaces;
         private bool poseReady;
-        private float poseAge,poseInterval;
+        private int playing=-1;
+        private float phase, fade=1;
+#if DEV
+        internal static long BoneTicks;
+#endif
         private bool devDetailed=true;
         private static int devViewFrame=-1;
         private static Camera devViewCamera;
@@ -107,6 +186,7 @@ namespace CivicPressure
                 throw new InvalidOperationException("Missing citizen mesh");
             // Preserve Unity's hidden optimized avatar/skin bindings. Root is inactive, so
             // cloned prefab behaviours cannot start before removal. Never deoptimize the source.
+            model = info.GetInstanceID();
             rig = UnityEngine.Object.Instantiate(info.gameObject, Root.transform, false);
             rig.name = info.name + "_visual";
             rig.SetActive(false);
@@ -149,9 +229,10 @@ namespace CivicPressure
             AnimatorUtility.DeoptimizeTransformHierarchy(rig);
             animator.Rebind();
             animator.Update(0);
-            poseBones=rig.GetComponentsInChildren<Transform>(true);
-            poseFromPositions=new Vector3[poseBones.Length]; poseToPositions=new Vector3[poseBones.Length];
-            poseFromRotations=new Quaternion[poseBones.Length]; poseToRotations=new Quaternion[poseBones.Length];
+            List<Transform> bones=new List<Transform>(rig.GetComponentsInChildren<Transform>(true)); bones.Remove(rig.transform);
+            poseBones=bones.ToArray(); clips=CrowdClip.Of(model);
+            shownTurns=new Quaternion[poseBones.Length]; leftTurns=new Quaternion[poseBones.Length];
+            shownPlaces=new Vector3[poseBones.Length]; leftPlaces=new Vector3[poseBones.Length];
             foreach (Transform bone in poseBones)
             {
                 string name = bone.name.ToLowerInvariant().Replace(" ", "").Replace("_", "");
@@ -163,35 +244,32 @@ namespace CivicPressure
             rigReady = true;
             Debug.Log("[CivicPressure] Crowd rig initialized: " + rig.name + ", transforms=" + rig.GetComponentsInChildren<Transform>(true).Length + ", human=" + animator.isHuman);
         }
-        private void RestoreAnimationPose()
+        private void Animate(int kind,float pace,float delta)
         {
-            if (!poseReady) return;
-            float blend=DevVisualMotion.PoseBlend(poseAge,poseInterval);
-            for(int i=0;i<poseBones.Length;i++) {
-                Transform bone=poseBones[i]; if(bone==null || bone==rig.transform) continue;
-                // Start the next render transition at the displayed base pose, never at a hand/IK override.
-                poseFromPositions[i]=Vector3.Lerp(poseFromPositions[i],poseToPositions[i],blend);
-                poseFromRotations[i]=Quaternion.Slerp(poseFromRotations[i],poseToRotations[i],blend);
-                bone.localPosition=poseToPositions[i]; bone.localRotation=poseToRotations[i];
+            if(kind!=playing) {
+                if(poseReady) { shownTurns.CopyTo(leftTurns,0); shownPlaces.CopyTo(leftPlaces,0); fade=0; }
+                playing=kind; phase=index*.137f%1;
             }
-        }
-        private void CaptureAnimationPose(float interval)
-        {
-            for(int i=0;i<poseBones.Length;i++) {
-                Transform bone=poseBones[i]; if(bone==null || bone==rig.transform) continue;
-                poseToPositions[i]=bone.localPosition; poseToRotations[i]=bone.localRotation;
-                if(!poseReady) { poseFromPositions[i]=poseToPositions[i]; poseFromRotations[i]=poseToRotations[i]; }
+            CrowdClip clip=CrowdClip.Open(clips,kind,animator);
+            if(clip!=null) {
+                phase=(phase+delta*pace*clip.Rate)%1;
+                int next; float blend; int pose=DevVisualMotion.ClipPose(phase,clip.Turns.Length,out next,out blend);
+                if(clip.Has(pose,animator,poseBones) && clip.Has(next,animator,poseBones)) {
+                    fade=Math.Min(1,fade+delta/.18f);
+                    Quaternion[] turnA=clip.Turns[pose], turnB=clip.Turns[next]; Vector3[] placeA=clip.Places[pose], placeB=clip.Places[next];
+                    for(int i=0;i<poseBones.Length;i++) {
+                        shownTurns[i]=Quaternion.Slerp(turnA[i],turnB[i],blend); shownPlaces[i]=Vector3.Lerp(placeA[i],placeB[i],blend);
+                        if(fade<1) { shownTurns[i]=Quaternion.Slerp(leftTurns[i],shownTurns[i],fade); shownPlaces[i]=Vector3.Lerp(leftPlaces[i],shownPlaces[i],fade); }
+                    }
+                    poseReady=true;
+                }
             }
-            poseReady=true; poseAge=0; poseInterval=interval;
-        }
-        private void ApplyAnimationPose(bool smooth)
-        {
             if(!poseReady) return;
-            float blend=smooth ? DevVisualMotion.PoseBlend(poseAge,poseInterval) : 1;
+            // Arms, legs and the shield are laid over this pose, so write it every frame. Most bones only rotate.
             for(int i=0;i<poseBones.Length;i++) {
-                Transform bone=poseBones[i]; if(bone==null || bone==rig.transform) continue;
-                bone.localPosition=Vector3.Lerp(poseFromPositions[i],poseToPositions[i],blend);
-                bone.localRotation=Quaternion.Slerp(poseFromRotations[i],poseToRotations[i],blend);
+                Transform bone=poseBones[i];
+                if(bone.localPosition!=shownPlaces[i]) bone.localPosition=shownPlaces[i];
+                bone.localRotation=shownTurns[i];
             }
         }
         private Material Paint(Color color)
@@ -208,7 +286,10 @@ namespace CivicPressure
             obj.transform.localRotation = Quaternion.identity; obj.transform.localScale = scale;
             Collider collider = obj.GetComponent<Collider>();
             if (collider != null) { collider.enabled = false; UnityEngine.Object.Destroy(collider); }
-            obj.GetComponent<Renderer>().sharedMaterial = material; return obj.transform;
+            Renderer renderer = obj.GetComponent<Renderer>(); renderer.sharedMaterial = material;
+            // Hundreds of small props would each be drawn again for every shadow map; the bodies keep theirs.
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return obj.transform;
         }
         private void Fallback()
         {
@@ -262,7 +343,7 @@ namespace CivicPressure
             }
         }
 
-        internal void Show(bool visible) { if(Root!=null && Root.activeSelf!=visible) { Root.SetActive(visible); if (!visible) { combatFacingReady=false; gait=0; poseAge=poseInterval; } } }
+        internal void Show(bool visible) { if(Root!=null && Root.activeSelf!=visible) { Root.SetActive(visible); if (!visible) { combatFacingReady=false; gait=0; fade=1; } } }
         internal void HidePlacard() { if (sign != null) sign.gameObject.SetActive(false); }
         internal void SetPlacardVisible(bool visible) { if (sign != null) sign.gameObject.SetActive(visible); if(visible) CasualtyMark(0,Vector3.zero); }
         internal void HideBaton() { if (baton != null) baton.gameObject.SetActive(false); }
@@ -552,36 +633,15 @@ namespace CivicPressure
             if (animator != null)
             {
                 rig.transform.localRotation=Quaternion.Euler(police ? 1.5f : riot && !suppressed ? 2.5f+gesture*4.5f : lift*2,bodyYaw,bodyRoll);
-                CitizenManager manager = Singleton<CitizenManager>.instance;
-                int mode = moving || gait > .08f ? 1 : 0;
-                // Root positions and action poses still follow every frame. Only the expensive
-                // native skeleton evaluation is budgeted; retain elapsed animation time.
                 Camera boneCamera=ViewCamera;
-                float boneDistance=boneCamera==null ? 0 : (boneCamera.transform.position-position).sqrMagnitude;
-                devDetailed=boneDistance<=100*100;
-                float boneInterval=DevVisualMotion.BoneInterval(boneDistance), boneNow=Time.realtimeSinceStartup;
-                devBoneDelta+=delta;
-                poseAge+=delta>0 ? DevVisualMotion.FrameDelta(Time.unscaledDeltaTime,false) : 0;
-                bool evaluate=!poseReady || mode!=walkingState || (devBoneDelta>0 && boneNow>=devNextBone);
-                if(evaluate) {
-                RestoreAnimationPose();
-                animator.SetInteger(manager.ID_State, (int)CitizenInfo.AnimationState.Default);
-                animator.SetFloat(manager.ID_Speed, gait * (police ? 1.6f : riot ? 3.8f*cadence : 1.6f*cadence));
-                if (mode != walkingState)
-                {
-                    int state = mode == 1 ? manager.ID_walk_0 : manager.ID_idle;
-                    if (animator.HasState(0, state)) {
-                        if (walkingState < 0) animator.Play(state, 0, (index * .137f) % 1);
-                        else animator.CrossFadeInFixedTime(state, .18f);
-                    }
-                    walkingState = mode;
-                }
-                animator.Update(devBoneDelta * Mathf.Lerp(riot && !suppressed ? 1.6f : 1, police ? 1.2f : riot ? 1.9f*cadence : 1.2f*cadence, gait));
-                CaptureAnimationPose(boneInterval);
-                devBoneDelta=0;
-                devNextBone=devNextBone==0 ? boneNow+boneInterval*(1+(index%17)/17f) : DevVisualMotion.NextBone(boneNow,devNextBone,boneInterval);
-                }
-                if(devDetailed || evaluate) ApplyAnimationPose(devDetailed);
+                devDetailed=boneCamera==null || (boneCamera.transform.position-position).sqrMagnitude<=100*100;
+#if DEV
+                long boneStart=System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+                Animate(moving || gait > .08f ? riot && !police ? CrowdClip.Run : CrowdClip.Walk : CrowdClip.Idle, Mathf.Lerp(riot && !suppressed ? 1.6f : 1, police ? 1.2f : riot ? 1.9f*cadence : 1.2f*cadence, gait), delta);
+#if DEV
+                BoneTicks+=System.Diagnostics.Stopwatch.GetTimestamp()-boneStart;
+#endif
                 if (animator.isHuman)
                 {
                     if (hand == null) hand = animator.GetBoneTransform(HumanBodyBones.RightHand);

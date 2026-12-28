@@ -59,6 +59,7 @@ namespace CivicPressure
         internal Vector3[] Route;
         internal Vector3 Center;
         internal readonly GameObject[] Tape=new GameObject[3];
+        internal DevBarricade Wall=new DevBarricade();
     }
     public sealed partial class CrowdPreview
     {
@@ -76,7 +77,7 @@ namespace CivicPressure
             devNextLinePlan=0;
             devPressure=devBarricadeReady=devVictoryMarch=devArrestMode=false; devBarricadeRoute=null;
             foreach(DevPoliceLineState line in devLines) {
-                line.Ready=line.Active=false; line.Count=0; line.Route=null;
+                line.Ready=line.Active=false; line.Count=0; line.Route=null; DevClearBarricade(line);
                 for(int i=0;i<line.Tape.Length;i++) { if(line.Tape[i]!=null) Destroy(line.Tape[i]); line.Tape[i]=null; }
             }
         }
@@ -105,6 +106,7 @@ namespace CivicPressure
                 foreach(DevCombatant person in devPolice) if(person!=null && !person.Gone && person.Hits<person.Limit) police++;
                 devPressure=DevPoliceLineRules.Pressure(rioters,police);
                 DevAssignArrestTeams(DevPoliceLineRules.ArrestTeams(rioters,police));
+                foreach(DevCombatant person in devRioters) if(person!=null) person.BuildSlot=-1;
             }
             if(planning) devNextLinePlan=devBattleClock+.2f;
             for(int side=0;side<2;side++) {
@@ -129,6 +131,8 @@ namespace CivicPressure
                         if(gap<nearest) { nearest=gap; target=rioter.Station; }
                     }
                     line.Goal=!devPressure && nearest>12 && nearest<float.MaxValue ? target+(target<line.Station ? 12 : -12) : line.Station;
+                    // Enough officers now: close in and pull the barricade down.
+                    if(!devPressure && line.Wall.Standing) line.Goal=line.Wall.Station-line.Wall.Side*DevBarricade.Contact;
                 }
                 line.Goal=Mathf.Clamp(line.Goal,0,limit);
                 DevPoliceLineState other=devLines[1-side];
@@ -139,6 +143,7 @@ namespace CivicPressure
                 if(devBattleOutcome==0) line.Station=DevPoliceLineRules.Advance(line.Station,line.Goal,delta);
                 line.Center=road.At(line.Station,0,out forward);
                 line.Width=Math.Max(.5f,(road.At(line.Station,100,out forward)-line.Center).magnitude-.5f);
+                DevPlaceBarricade(road,side,limit);
             }
             if(planning) {
                 foreach(DevCombatant officer in devPolice) if(officer!=null && !officer.Gone && officer.Hits<officer.Limit && !officer.ArrestTeam && officer.Prisoner<0)
@@ -151,6 +156,7 @@ namespace CivicPressure
                     if(rioter.Target>=0) devRiotTargetLoad[rioter.Target]++;
                 }
             }
+            for(int side=0;side<2;side++) DevBarricadeTick(road,side,Math.Min(road.Limit,road.Distances[road.Distances.Length-1]),delta,planning);
         }
         private void DevAdvanceOfficer(DevCombatant person,DevRoadRibbon road,float delta)
         {
@@ -177,14 +183,14 @@ namespace CivicPressure
             // Keep a valid assignment through temporary knockdown instead of switching every 0.2s.
             foreach(DevCombatant officer in devPolice) if(officer!=null) {
                 int target=officer.Target;
-                bool keep=!officer.Armed && officer.ArrestTeam && !officer.Gone && officer.Hits<officer.Limit && officer.Prisoner<0 &&
+                bool keep=!officer.Armed && !devLines[officer.Line].Wall.Standing && officer.ArrestTeam && !officer.Gone && officer.Hits<officer.Limit && officer.Prisoner<0 &&
                     used<count && DevArrestAvailable(target) && !devArrestTargets[target];
                 officer.ArrestTeam=keep;
                 if(keep) { devArrestTargets[target]=true; used++; }
             }
             foreach(DevCombatant officer in devPolice) {
                 if(used>=count) break;
-                if(officer==null || officer.Armed || officer.Gone || officer.Hits>=officer.Limit || officer.Prisoner>=0 || officer.ArrestTeam) continue;
+                if(officer==null || officer.Armed || officer.Gone || officer.Hits>=officer.Limit || officer.Prisoner>=0 || officer.ArrestTeam || devLines[officer.Line].Wall.Standing) continue;
                 int target=-1; float nearest=float.MaxValue;
                 for(int i=0;i<devRioters.Length;i++) {
                     DevCombatant person=devRioters[i];
@@ -287,6 +293,8 @@ namespace CivicPressure
             DevCombatant opponent=devPolice[person.Target]; if(opponent==null || opponent.Dead || opponent.Gone || opponent.Hits>=opponent.Limit) return;
             DevPoliceLineState line=devLines[opponent.Line]; if(!line.Active) return;
             DevLocate(person,road); DevLocate(opponent,road);
+            DevBarricade wall=line.Wall;
+            if(person.BuildSlot>=0 && wall.Placed) { DevCarryMaterial(person,wall,road,line.Width,delta); return; }
             float direction=person.Station<opponent.Station ? -1 : 1;
             float gap=person.Weapon!=null ? 10+index%3 : DevPoliceLineRules.ApproachGap(index,devPressure);
             // Approach the assigned officer, not an unrelated position at the road's edge.
@@ -294,6 +302,8 @@ namespace CivicPressure
             float lateral=opponent.Side+(index%3-1)*(melee ? .65f : 1.2f);
             float speed=melee && Math.Abs(person.Station-opponent.Station)<6 ? 3.1f : 2.1f;
             float station=opponent.Station+direction*gap;
+            // Once it is chest high the front row falls back behind it and throws from there.
+            if(melee && wall.Shelters) station=wall.Station+wall.Side*(1.1f+index%3*.9f);
             // Keeping their distance let them back away from the arrest team all the way down the route.
             if(devArrestTargets[index] && Math.Abs(person.Station-opponent.Station)<gap) station=person.Station;
             DevMoveSlot(person,road,station,lateral,delta*speed);
@@ -335,7 +345,7 @@ namespace CivicPressure
             if(road==null) { DevHideLines(); return; }
             for(int side=0;side<2;side++) {
                 DevPoliceLineState line=devLines[side];
-                bool show=devSuppressing && devBattleOutcome==0 && !devArrestMode && line.Active && !line.Advancing;
+                bool show=devSuppressing && devBattleOutcome==0 && !devArrestMode && line.Active && !line.Advancing && !line.Wall.Within(line.Station);
                 if(show && line.Tape[0]==null) {
                     line.Tape[0]=DevProp("CivicPressure_PoliceTape",Vector3.one,new Color(1,.82f,.08f),PrimitiveType.Cube);
                     for(int i=1;i<3;i++) line.Tape[i]=DevProp("CivicPressure_TapePost",new Vector3(.07f,.55f,.07f),new Color(.16f,.16f,.16f),PrimitiveType.Cylinder);

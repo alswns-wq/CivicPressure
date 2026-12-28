@@ -81,6 +81,7 @@
     <Compile Include="DevVehicleAssault.cs" />
     <Compile Include="DevRiotSuppression.cs" /><Compile Include="DevPoliceTactics.cs" /><Compile Include="DevCrowdCombat.cs" /><Compile Include="DevCasualties.cs" /><Compile Include="DevMedics.cs" /><Compile Include="DevLoot.cs" /><Compile Include="DevBuildingDamage.cs" />
     <Compile Include="DevPoliceLine.cs" />
+    <Compile Include="DevBarricade.cs" />
     <Compile Include="DevCrowdAudio.cs" />
     <Compile Include="DevProtestMarch.cs" />
     <Compile Include="DevVisualMotion.cs" />

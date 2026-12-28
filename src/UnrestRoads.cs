@@ -8,6 +8,11 @@ namespace CivicPressure
 {
     internal static class UnrestRoads
     {
+        // Exact types only: alleys, pedestrian streets and tunnels derive from or sit beside these and stay closed to marches.
+        internal static bool Foot(Type road) { return road == typeof(RoadAI) || road == typeof(RoadBridgeAI); }
+        // Crowds cross a bridge, but never gather on one and never bring one down.
+        internal static bool Ground(ushort id)
+        { return Walkable(id) && Singleton<NetManager>.instance.m_segments.m_buffer[id].Info.m_netAI.GetType() == typeof(RoadAI); }
         internal static bool Walkable(ushort id)
         {
             NetSegment[] roads = Singleton<NetManager>.instance.m_segments.m_buffer;
@@ -15,7 +20,7 @@ namespace CivicPressure
             NetSegment road = roads[id];
             NetInfo info = road.Info;
             if ((road.m_flags & (NetSegment.Flags.Created | NetSegment.Flags.Deleted | NetSegment.Flags.Collapsed | NetSegment.Flags.Untouchable | NetSegment.Flags.Flooded | NetSegment.Flags.PathFailed)) != NetSegment.Flags.Created ||
-                info == null || info.m_netAI == null || info.m_netAI.GetType() != typeof(RoadAI) || info.m_lanes == null) return false;
+                info == null || info.m_netAI == null || !Foot(info.m_netAI.GetType()) || info.m_lanes == null) return false;
             foreach (NetInfo.Lane lane in info.m_lanes)
                 if ((lane.m_laneType & NetInfo.LaneType.Pedestrian) != 0) return true;
             return false;
@@ -100,8 +105,9 @@ namespace CivicPressure
         private readonly ushort[] parents, parentRoads;
         private readonly int[] depth;
         private readonly Queue<ushort> queue = new Queue<ushort>();
-        private readonly int origin;
-        private readonly ushort hall, hallRoad;
+        internal readonly int origin;
+        internal readonly ushort hall;
+        private readonly ushort hallRoad;
         private readonly uint hallIndex;
         private readonly Vector3 destination;
         private readonly System.Random random;
@@ -147,7 +153,7 @@ namespace CivicPressure
                 Vector3 pos = net.m_nodes.m_buffer[node].m_position;
                 float distance = Vector3.Distance(pos, destination);
                 if (fixedStart != 0 && node == fixedStart) choice = node;
-                if (fixedStart == 0 && depth[node] > 0 && (origin < 0 || districts.GetDistrict(pos) == origin))
+                if (fixedStart == 0 && depth[node] > 0 && UnrestRoads.Ground(parentRoads[node]) && (origin < 0 || districts.GetDistrict(pos) == origin))
                     Offer(node, distance, net.m_segments.m_buffer[parentRoads[node]].Info.m_halfWidth);
                 if (depth[node] >= 256) continue;
                 for (int slot = 0; slot < 8; slot++)
