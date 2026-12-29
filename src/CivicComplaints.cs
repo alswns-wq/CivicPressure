@@ -253,6 +253,15 @@ namespace CivicPressure
             position = Vector3.zero;
             return null;
         }
+        // A suggestion points at the same place as a complaint about that shortage.
+        internal static void Locate(ComplaintView v, int reason, bool rechecking)
+        {
+            int key = v.Region * ComplaintRules.Slots + reason; Vector3 position = Vector3.zero; ComplaintHome home;
+            if (ServiceComplaintSite.Applies(reason)) v.ServiceSite = FirstLiveServiceSite(key, rechecking, out position);
+            else if (homes.TryGetValue(key, out home) && home.Position(out position)) v.Home = home;
+            v.HasRoad = v.ServiceSite != null || v.Home != null;
+            v.Position = position; v.LocationLabel = L.T("문제 장소 보기");
+        }
         private static bool TryNoiseSite(int key, out ComplaintSite site, out Vector3 position)
         {
             position = Vector3.zero;
@@ -659,11 +668,7 @@ namespace CivicPressure
                     v.Detail = string.Format(L.T("범위 밖 주택 {0}곳 · 대응 대기 현장 {1}곳"), totals.Homes, totals.Incidents);
                     if (totals.Escalated(c.Reason)) v.Detail += " · " + L.T("심각");
                     if (recurrence.Length > 0) v.Detail += "\n" + recurrence;
-                    Vector3 position;
-                    v.ServiceSite = FirstLiveServiceSite(pair.Key, c.RecheckingService, out position);
-                    v.HasRoad = v.ServiceSite != null;
-                    v.Position = position;
-                    v.LocationLabel = L.T("문제 장소 보기");
+                    Locate(v, c.Reason, c.RecheckingService);
                     v.Road = v.ServiceSite == null ? L.T("최근 집계에서 유효한 현장을 찾지 못했습니다.") :
                         ServiceLocation(city, c.Region, v.ServiceSite);
                 }
@@ -687,11 +692,8 @@ namespace CivicPressure
                         else v.Detail += L.T("\n문제가 확인된 사업장 위치를 찾을 수 없습니다.");
                     }
                     else {
-                        ComplaintHome representative;Vector3 homePosition;
-                        if(homes.TryGetValue(pair.Key,out representative) && representative.Position(out homePosition)) {
-                            v.Home=representative;v.HasRoad=true;v.Position=homePosition;
-                            v.Detail += L.T("\n대표 피해 시민 #") + representative.Citizen + L.T(" · 거주지로 이동");
-                        }
+                        Locate(v, c.Reason, false);
+                        if (v.HasRoad) v.Detail += L.T("\n대표 피해 시민 #") + v.Home.Citizen + L.T(" · 거주지로 이동");
                         else v.Detail += L.T("\n대표 피해 시민의 현재 거주지를 확인할 수 없습니다.");
                     }
                 }

@@ -896,7 +896,7 @@ namespace CivicPressure
             {
                 RegionView area = s.Region < city.Regions.Length ? city.Regions[s.Region] : null;
                 if (area == null) continue;
-                list.Add(new ComplaintView { Key = SuggestionKeyBase + s.Region * ComplaintRules.Slots + s.Reason, Region = s.Region, Stamp = s.Started, Kind = ComplaintKind.Suggestion, Art = s.Reason.ToString(), Promised = s.Accepted,
+                ComplaintView view = new ComplaintView { Key = SuggestionKeyBase + s.Region * ComplaintRules.Slots + s.Reason, Region = s.Region, Stamp = s.Started, Kind = ComplaintKind.Suggestion, Art = s.Reason.ToString(), Promised = s.Accepted,
                     Improving = s.Accepted,
                     Title = area.Name + L.T(" · 주민 건의: ") + Happiness.Reasons[s.Reason],
                     Detail = s.Accepted ? L.T("추진을 약속했습니다. 기한 안에 해당 서비스가 부족한 주민이 절반 이하로 줄면 구청 신뢰가 오릅니다.")
@@ -904,7 +904,9 @@ namespace CivicPressure
                     Stage = area.Name + L.T(" 구청 건의"),
                     Road = L.T("현재 서비스 부족 주민 비율 ") + (Rate(area, s.Region, s.Reason) * 100).ToString("0.00") + L.T("% · 건의 당시 ") + (s.Baseline * 100).ToString("0.00") + "%",
                     Hours = Math.Max(0, (s.Deadline - t) / (double)GameClock.HourTicks),
-                    CanPromise = !s.Accepted, CanReject = !s.Accepted });
+                    CanPromise = !s.Accepted, CanReject = !s.Accepted };
+                CivicComplaints.Locate(view, s.Reason, false);
+                list.Add(view);
             }
         }
 

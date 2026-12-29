@@ -23,6 +23,7 @@
 [*]Fixed the city page showing a different citywide happiness score in the list and in the details.
 [*]Reduced the memory the mod uses, and the load of animating the crowd when you watch a protest or riot up close.
 [*]Noise complaints now take you to the building that has the noise warning.
+[*]Residents' suggestions now have a 'View problem location' button. School, public transport and park suggestions take you to the home of an affected resident. Health, police and fire suggestions take you to the building with the problem.
 [*]New cities no longer get public transport or park complaints before those services are unlocked.
 [*]Missed complaint deadlines now count in the city review even in districts without an office.
 [*]Highways are now orange on the street map.

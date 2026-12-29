@@ -556,7 +556,8 @@ namespace CivicPressure
                     if (suggestion) { row[0].tooltip = L.T("기한 안에 서비스를 개선하면 구청 신뢰가 오릅니다."); row[1].tooltip = L.T("불이익 없이 건의를 닫습니다."); }
                     else row[1].tooltip = c.Odd ? L.T("불이익 없이 기타 요구를 종결합니다.") : L.T("민원을 종결해도 생활 문제의 행복도 감점은 남습니다.") + " " + L.T("문제가 지속되면 유예기간 이후 다시 접수될 수 있습니다.");
                 }
-                if (!suggestion && !c.Odd)
+                if (suggestion) Row(35, new string[] { place }, new string[] { "b" }, new MouseEventHandler[] { go })[0].isEnabled = c.HasRoad;
+                else if (!c.Odd)
                 {
                     UIButton[] row = Row(35, new string[] { place, L.T(Difficulty.Level >= 5 ? "자세히" : Difficulty.Level == 4 ? "판정 기준" : "원인과 해결") }, new string[] { "b", "b" },
                         new MouseEventHandler[] { go, delegate { page = Page.Back; Render(); } });
